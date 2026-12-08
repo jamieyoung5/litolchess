@@ -1,4 +1,4 @@
-.PHONY: all build run test clean fmt vet check
+.PHONY: all build run run-server test clean fmt vet check
 
 all: check
 
@@ -6,7 +6,10 @@ build:
 	go build -o bin/littolchess ./cmd
 
 run:
-	go run ./cmd
+	go run ./cmd/litolchess
+
+run-server:
+	go run ./cmd/litolchess-server
 
 test:
 	go test ./...
