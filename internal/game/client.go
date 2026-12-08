@@ -14,7 +14,7 @@ import (
 	"github.com/jamieyoung5/stgui/events"
 	"github.com/jamieyoung5/stgui/widgets"
 
-	"github.com/jamieyoung5/littolchess/internal/server"
+	"github.com/jamieyoung5/littolchess/internal/protocol"
 )
 
 // version is sent when registering. The server allows up to 6 characters.
@@ -55,17 +55,17 @@ func join(addr, name string, send func(events.Event)) (stgui.Action, error) {
 
 // register signs in as name and returns the id the server gave us.
 func register(ctx context.Context, c *websocket.Conn, name string) (string, error) {
-	payload, err := json.Marshal(server.RegisterRequest{Name: name, ClientVersion: version})
+	payload, err := json.Marshal(protocol.RegisterRequest{Name: name, ClientVersion: version})
 	if err != nil {
 		return "", err
 	}
 
-	err = wsjson.Write(ctx, c, server.Envelope{Type: server.RegisterMessageType, Payload: payload})
+	err = wsjson.Write(ctx, c, protocol.Envelope{Type: protocol.RegisterMessageType, Payload: payload})
 	if err != nil {
 		return "", errors.New("couldn't register")
 	}
 
-	var resp server.RegisterResponse
+	var resp protocol.RegisterResponse
 	if err := wsjson.Read(ctx, c, &resp); err != nil {
 		var closed websocket.CloseError
 		if errors.As(err, &closed) {
@@ -80,17 +80,17 @@ func register(ctx context.Context, c *websocket.Conn, name string) (string, erro
 // listen keeps the users list up to date until the connection drops.
 func listen(c *websocket.Conn, id string, users *widgets.Label, send func(events.Event)) {
 	for {
-		var msg server.Envelope
+		var msg protocol.Envelope
 		if err := wsjson.Read(context.Background(), c, &msg); err != nil {
 			send(update{apply: func() { users.Text = "disconnected" }})
 			return
 		}
 
-		if msg.Type != server.UsersMessageType {
+		if msg.Type != protocol.UsersMessageType {
 			continue
 		}
 
-		var online []server.UserInfo
+		var online []protocol.UserInfo
 		if err := json.Unmarshal(msg.Payload, &online); err != nil {
 			continue
 		}
@@ -102,7 +102,7 @@ func listen(c *websocket.Conn, id string, users *widgets.Label, send func(events
 
 // others lists everyone online but us, one per line. A name that's taken more
 // than once gets its display id after it.
-func others(online []server.UserInfo, id string) string {
+func others(online []protocol.UserInfo, id string) string {
 	taken := make(map[string]int)
 	for _, u := range online {
 		taken[u.Name]++
@@ -110,7 +110,7 @@ func others(online []server.UserInfo, id string) string {
 
 	var names []string
 	for _, u := range online {
-		if u.ID == id {
+		if u.ID.String() == id {
 			continue
 		}
 
@@ -133,6 +133,6 @@ func leave(c *websocket.Conn) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 
-	_ = wsjson.Write(ctx, c, server.Envelope{Type: server.DeregisterMessageType})
+	_ = wsjson.Write(ctx, c, protocol.Envelope{Type: protocol.DeregisterMessageType})
 	_ = c.Close(websocket.StatusNormalClosure, "")
 }
