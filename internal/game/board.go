@@ -186,6 +186,8 @@ func (b *Board) draw() {
 func (b *Board) onKey(cursor *stgui.Cursor, input stgui.Input) stgui.Action {
 	if key, ok := input.Rune(); ok {
 		switch key {
+		case 'q':
+			return stgui.Quit()
 		case 'u':
 			b.Undo()
 		case 'd':
