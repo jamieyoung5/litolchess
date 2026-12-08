@@ -78,14 +78,23 @@ func Play() {
 	// when a tick arrives, both on the event loop.
 	var current *Game
 
+	// Set below, before the menu can be used.
+	var app *stgui.App
+
 	screen := menu(func(limit time.Duration) stgui.Action {
 		current = New(limit)
 		return stgui.Push(current.board.Screen())
+	}, func(addr, name string) (stgui.Action, error) {
+		return join(addr, name, app.Send)
 	})
 
-	app := stgui.NewApp(screen).QuitOn("q").WithMouse().OnEvent(func(event events.Event) stgui.Action {
+	app = stgui.NewApp(screen).QuitOn(stgui.KeyCtrlC).WithMouse().OnEvent(func(event events.Event) stgui.Action {
 		if _, ok := event.(tick); ok && current != nil {
 			current.board.Tick(time.Second)
+		}
+
+		if u, ok := event.(update); ok {
+			u.apply()
 		}
 
 		return stgui.Stay()
