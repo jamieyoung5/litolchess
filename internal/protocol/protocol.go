@@ -18,6 +18,22 @@ const (
 	ErrorMessageType      MessageType = "error"
 )
 
+type ChallengeStatus string
+
+const (
+	AcceptedChallengeStatus ChallengeStatus = "accepted"
+	RejectedChallengeStatus ChallengeStatus = "rejected"
+	PendingChallengeStatus  ChallengeStatus = "pending"
+)
+
+type ChallengeRejectedContext string
+
+const (
+	RejectedInternalError ChallengeRejectedContext = "internal_error"
+	RejectedUser          ChallengeRejectedContext = "user"
+	RejectedUnavailable   ChallengeRejectedContext = "unavailable"
+)
+
 // Close codes the server uses on top of the standard websocket ones.
 const (
 	StatusRegistrationTimeout websocket.StatusCode = 4001
@@ -40,6 +56,17 @@ type RegisterRequest struct {
 
 type RegisterResponse struct {
 	ID string `json:"id"`
+}
+
+type ChallengeRequest struct {
+	ID uuid.UUID `json:"id"`
+}
+
+// ChallengeResponse tells a user about a challenge. UserID is the other user in it.
+type ChallengeResponse struct {
+	UserID  uuid.UUID                `json:"user_id"`
+	Status  ChallengeStatus          `json:"challenge_status"`
+	Context ChallengeRejectedContext `json:"context,omitempty"`
 }
 
 // UserInfo is what other users get to see of a user. DisplayID is a short

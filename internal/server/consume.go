@@ -35,7 +35,7 @@ func (u *User) handle(ctx context.Context, msg protocol.Envelope) bool {
 	case protocol.DeregisterMessageType:
 		return u.deregister()
 	case protocol.ChallengeMessageType:
-		return u.challenge(ctx)
+		return u.challenge(ctx, msg)
 	default:
 		return true
 	}
@@ -47,14 +47,4 @@ func (u *User) deregister() bool {
 	_ = u.conn.Close(websocket.StatusNormalClosure, "client de-registered")
 
 	return true
-}
-
-func (u *User) challenge(ctx context.Context) bool {
-	// TODO: handle challenges
-	if err := u.send(ctx, protocol.Envelope{}); err != nil {
-		_ = u.conn.Close(protocol.StatusResponseTimeout, err.Error())
-		return true
-	}
-
-	return false
 }

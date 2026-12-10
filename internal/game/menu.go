@@ -78,32 +78,6 @@ func onlineMenu(join func(addr, name string) (stgui.Action, error)) *stgui.Scree
 	)
 }
 
-// lobby is where you wait once connected. It returns the users label so the
-// connection can keep it current. Leaving hangs up.
-func lobby(name string, leave func()) (*stgui.Screen, *widgets.Label) {
-	users := widgets.NewLabel("")
-
-	options := widgets.NewContainer(stgui.NewGrid([][]any{
-		{widgets.NewActionButton("leave", func() stgui.Action {
-			leave()
-			return stgui.Close()
-		})},
-	}, &stgui.GridStyle{
-		SelectedStyle: stgui.StyleReverse,
-	})).OnKey(quit)
-
-	screen := stgui.NewScreen(options.Focus(0, 0),
-		stgui.Row(widgets.NewLabel("littolchess")),
-		stgui.Row(widgets.NewLabel("connected as "+name)),
-		stgui.Row(widgets.NewLabel("online:")),
-		stgui.Row(users),
-		stgui.Row(options),
-		stgui.Row(widgets.NewLabel("q: quit")),
-	)
-
-	return screen, users
-}
-
 func valueOf(input *widgets.Input) string {
 	if input.Value == "" {
 		return input.Placeholder
