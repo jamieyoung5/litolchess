@@ -3,6 +3,7 @@ package protocol
 
 import (
 	"encoding/json"
+	"time"
 	"uuid"
 
 	"github.com/coder/websocket"
@@ -20,6 +21,8 @@ const (
 	MoveMessageType            MessageType = "move"
 	ResignMessageType          MessageType = "resign"
 	GameOverMessageType        MessageType = "game_over"
+	DrawMessageType            MessageType = "draw"
+	TakebackMessageType        MessageType = "takeback"
 	UsersMessageType           MessageType = "users"
 	ErrorMessageType           MessageType = "error"
 )
@@ -64,8 +67,11 @@ type RegisterResponse struct {
 	ID string `json:"id"`
 }
 
+// ChallengeRequest challenges ID to a game with Limit on each clock, zero for
+// an untimed game.
 type ChallengeRequest struct {
-	ID uuid.UUID `json:"id"`
+	ID    uuid.UUID     `json:"id"`
+	Limit time.Duration `json:"limit,omitempty"`
 }
 
 // ChallengeResponse tells a user about a challenge. UserID is the other user in
@@ -75,6 +81,7 @@ type ChallengeResponse struct {
 	Status  ChallengeStatus          `json:"challenge_status"`
 	Context ChallengeRejectedContext `json:"context,omitempty"`
 	Side    string                   `json:"side,omitempty"`
+	Limit   time.Duration            `json:"limit,omitempty"`
 }
 
 // ChallengeSettleRequest answers the challenge between the sender and UserID.
@@ -88,6 +95,26 @@ type ChallengeSettleRequest struct {
 type Move struct {
 	UserID uuid.UUID  `json:"user_id"`
 	Move   chess.Move `json:"move"`
+	Clock  *Clock     `json:"clock,omitempty"`
+}
+
+// Clock is the time each side has left, as the server counts it.
+type Clock struct {
+	White time.Duration `json:"white"`
+	Black time.Duration `json:"black"`
+}
+
+// Draw offers a draw in the game against UserID, or accepts theirs.
+type Draw struct {
+	UserID uuid.UUID `json:"user_id"`
+}
+
+// Takeback asks to take back a move in the game against UserID, or agrees to
+// theirs. Once agreed, the server sends Undone: how many moves to take back.
+type Takeback struct {
+	UserID uuid.UUID `json:"user_id"`
+	Undone int       `json:"undone,omitempty"`
+	Clock  *Clock    `json:"clock,omitempty"`
 }
 
 // Resign gives up the game against UserID.

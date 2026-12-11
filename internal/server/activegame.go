@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"time"
 	"uuid"
 
 	"github.com/jamieyoung5/gostrc"
@@ -20,53 +21,262 @@ var (
 	errGameOver    = errors.New("game is over")
 	errNotYourTurn = errors.New("not your turn")
 	errIllegalMove = errors.New("illegal move")
+	errNoTakeback  = errors.New("nothing to take back")
 )
 
 // Game is one game being played on the server. Both players' connections
-// use it, so everything goes through mu.
+// and its clock use it, so everything goes through mu.
 type Game struct {
 	mu  sync.Mutex
 	pos chess.Position
+	// history is every earlier position, for takebacks.
+	history []chess.Position
 
 	white *User
 	black *User
+
+	// offer and takeback are the side asking for a draw or a takeback, zero
+	// when nobody is.
+	offer    chess.Side
+	takeback chess.Side
+
+	// limit is each side's time, zero for an untimed game. The side to move
+	// has been thinking since since, which isn't yet taken off what it has left.
+	limit                time.Duration
+	whiteLeft, blackLeft time.Duration
+	since                time.Time
+	timer                *time.Timer
+
+	ended bool
 }
 
-func newGame(white, black *User) *Game {
-	return &Game{
-		pos:   chess.NewPosition(chess.Start),
-		white: white,
-		black: black,
+// turn is what came of a move.
+type turn struct {
+	// played is false when the mover ran out of time before it.
+	played bool
+	// reason is why the game ended, empty if it goes on.
+	reason string
+	winner chess.Side
+}
+
+func newGame(white, black *User, limit time.Duration) *Game {
+	g := &Game{
+		pos:       chess.NewPosition(chess.Start),
+		white:     white,
+		black:     black,
+		limit:     limit,
+		whiteLeft: limit,
+		blackLeft: limit,
+		since:     time.Now(),
 	}
+	g.arm()
+
+	return g
 }
 
-// play makes u's move and returns why the game ended, or empty if it goes on,
-// and who won.
-func (g *Game) play(u *User, m chess.Move) (string, chess.Side, error) {
+// play makes u's move.
+func (g *Game) play(u *User, m chess.Move) (turn, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	side, ok := g.side(u)
-	if !ok {
-		return "", 0, errNotPlaying
-	}
-
-	if reason, _ := g.pos.Outcome(); reason != "" {
-		return "", 0, errGameOver
+	side, err := g.playing(u)
+	if err != nil {
+		return turn{}, err
 	}
 
 	if g.pos.Turn() != side {
-		return "", 0, errNotYourTurn
+		return turn{}, errNotYourTurn
 	}
 
 	if !g.pos.Legal(m) {
-		return "", 0, errIllegalMove
+		return turn{}, errIllegalMove
 	}
 
+	if !g.spend(side) {
+		return turn{reason: side.String() + " ran out of time", winner: side.Other()}, nil
+	}
+
+	g.history = append(g.history, g.pos.Clone())
 	g.pos.Apply(m)
 
+	// Moving is how the side that was asked turns a draw down.
+	if g.offer == g.pos.Turn() {
+		g.offer = 0
+	}
+	g.takeback = 0
+
 	reason, winner := g.pos.Outcome()
-	return reason, winner, nil
+	if reason == "" {
+		g.arm()
+	}
+
+	return turn{played: true, reason: reason, winner: winner}, nil
+}
+
+// draw offers a draw for u, and reports whether it was already on offer from
+// the other side, which makes it agreed.
+func (g *Game) draw(u *User) (bool, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	side, err := g.playing(u)
+	if err != nil {
+		return false, err
+	}
+
+	if g.offer == side.Other() {
+		return true, nil
+	}
+
+	g.offer = side
+	return false, nil
+}
+
+// takeBack asks for a takeback for u, or agrees to the other side's. Once
+// agreed it returns how many moves were taken back.
+func (g *Game) takeBack(u *User) (int, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	side, err := g.playing(u)
+	if err != nil {
+		return 0, err
+	}
+
+	if g.takeback != side.Other() {
+		if g.undoes(side) == 0 {
+			return 0, errNoTakeback
+		}
+
+		g.takeback = side
+		return 0, nil
+	}
+
+	n := g.undoes(side.Other())
+	g.takeback = 0
+	if n == 0 {
+		return 0, errNoTakeback
+	}
+
+	// Time already spent stays spent.
+	g.spend(g.pos.Turn())
+
+	g.pos = g.history[len(g.history)-n]
+	g.history = g.history[:len(g.history)-n]
+	g.offer = 0
+	g.arm()
+
+	return n, nil
+}
+
+// undoes is how many moves to take back so that side's last move is undone,
+// zero if it has none.
+func (g *Game) undoes(side chess.Side) int {
+	n := 1
+	if g.pos.Turn() == side {
+		n = 2
+	}
+
+	if len(g.history) < n {
+		return 0
+	}
+
+	return n
+}
+
+// playing is the side u plays, if the game is still going.
+func (g *Game) playing(u *User) (chess.Side, error) {
+	side, ok := g.side(u)
+	if !ok {
+		return 0, errNotPlaying
+	}
+
+	if reason, _ := g.pos.Outcome(); g.ended || reason != "" {
+		return 0, errGameOver
+	}
+
+	return side, nil
+}
+
+// spend takes the time side has been thinking off its clock and starts the
+// next stretch from now. It reports false if that ran the clock out.
+func (g *Game) spend(side chess.Side) bool {
+	now := time.Now()
+	used := now.Sub(g.since)
+	g.since = now
+
+	if g.limit == 0 {
+		return true
+	}
+
+	left := &g.whiteLeft
+	if side == chess.Black {
+		left = &g.blackLeft
+	}
+
+	*left = max(*left-used, 0)
+	return *left > 0
+}
+
+// arm sets the clock to end the game when the side to move runs out.
+func (g *Game) arm() {
+	if g.limit == 0 {
+		return
+	}
+
+	if g.timer != nil {
+		g.timer.Stop()
+	}
+
+	left := g.whiteLeft
+	if g.pos.Turn() == chess.Black {
+		left = g.blackLeft
+	}
+
+	g.timer = time.AfterFunc(left-time.Since(g.since), g.flag)
+}
+
+// flag ends the game if the side to move is out of time.
+func (g *Game) flag() {
+	g.mu.Lock()
+	if g.ended {
+		g.mu.Unlock()
+		return
+	}
+
+	side := g.pos.Turn()
+	if g.spend(side) {
+		// woke a little early
+		g.arm()
+		g.mu.Unlock()
+		return
+	}
+	g.mu.Unlock()
+
+	endGame(context.Background(), g.white, g.black, side.String()+" ran out of time", side.Other())
+}
+
+// finish stops the game for good.
+func (g *Game) finish() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.ended = true
+	if g.timer != nil {
+		g.timer.Stop()
+	}
+}
+
+// clock is the time each side has left, nil for an untimed game.
+func (g *Game) clock() *protocol.Clock {
+	if g.limit == 0 {
+		return nil
+	}
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	return &protocol.Clock{White: g.whiteLeft, Black: g.blackLeft}
 }
 
 // opponent is whoever u is playing.
@@ -92,38 +302,28 @@ func (g *Game) side(u *User) (chess.Side, bool) {
 
 func (u *User) move(ctx context.Context, msg protocol.Envelope) bool {
 	var req protocol.Move
-	if err := json.Unmarshal(msg.Payload, &req); err != nil {
-		return u.reply(ctx, protocol.ErrorMessageType, msg.ID, protocol.Error{
-			Type:    protocol.MalformedPayload,
-			Message: err.Error(),
-		})
-	}
-
-	game, ok := games.Edge(u.Info.ID, req.UserID)
+	game, done, ok := u.game(ctx, msg, &req, &req.UserID)
 	if !ok {
-		return u.reply(ctx, protocol.ErrorMessageType, msg.ID, protocol.Error{
-			Type:    protocol.InvalidPayload,
-			Message: "no game with that user",
-		})
+		return done
 	}
 
-	reason, winner, err := game.play(u, req.Move)
+	t, err := game.play(u, req.Move)
 	if err != nil {
-		return u.reply(ctx, protocol.ErrorMessageType, msg.ID, protocol.Error{
-			Type:    protocol.InvalidPayload,
-			Message: err.Error(),
-		})
+		return u.refuse(ctx, msg.ID, protocol.InvalidPayload, err.Error())
 	}
 
 	opponent := game.opponent(u)
-	_ = opponent.tell(ctx, protocol.MoveMessageType, protocol.Move{UserID: u.Info.ID, Move: req.Move})
+	if t.played {
+		clock := game.clock()
+		_ = opponent.tell(ctx, protocol.MoveMessageType, protocol.Move{UserID: u.Info.ID, Move: req.Move, Clock: clock})
 
-	if done := u.reply(ctx, protocol.MoveMessageType, msg.ID, protocol.Move{UserID: opponent.Info.ID, Move: req.Move}); done {
-		return true
+		if done := u.reply(ctx, protocol.MoveMessageType, msg.ID, protocol.Move{UserID: opponent.Info.ID, Move: req.Move, Clock: clock}); done {
+			return true
+		}
 	}
 
-	if reason != "" {
-		endGame(ctx, u, opponent, reason, winner)
+	if t.reason != "" {
+		endGame(ctx, u, opponent, t.reason, t.winner)
 	}
 
 	return false
@@ -131,19 +331,9 @@ func (u *User) move(ctx context.Context, msg protocol.Envelope) bool {
 
 func (u *User) resign(ctx context.Context, msg protocol.Envelope) bool {
 	var req protocol.Resign
-	if err := json.Unmarshal(msg.Payload, &req); err != nil {
-		return u.reply(ctx, protocol.ErrorMessageType, msg.ID, protocol.Error{
-			Type:    protocol.MalformedPayload,
-			Message: err.Error(),
-		})
-	}
-
-	game, ok := games.Edge(u.Info.ID, req.UserID)
+	game, done, ok := u.game(ctx, msg, &req, &req.UserID)
 	if !ok {
-		return u.reply(ctx, protocol.ErrorMessageType, msg.ID, protocol.Error{
-			Type:    protocol.InvalidPayload,
-			Message: "no game with that user",
-		})
+		return done
 	}
 
 	side, _ := game.side(u)
@@ -152,12 +342,76 @@ func (u *User) resign(ctx context.Context, msg protocol.Envelope) bool {
 	return false
 }
 
+func (u *User) draw(ctx context.Context, msg protocol.Envelope) bool {
+	var req protocol.Draw
+	game, done, ok := u.game(ctx, msg, &req, &req.UserID)
+	if !ok {
+		return done
+	}
+
+	agreed, err := game.draw(u)
+	if err != nil {
+		return u.refuse(ctx, msg.ID, protocol.InvalidPayload, err.Error())
+	}
+
+	opponent := game.opponent(u)
+	if agreed {
+		endGame(ctx, u, opponent, "draw agreed", 0)
+		return false
+	}
+
+	_ = opponent.tell(ctx, protocol.DrawMessageType, protocol.Draw{UserID: u.Info.ID})
+	return u.reply(ctx, protocol.DrawMessageType, msg.ID, protocol.Draw{UserID: opponent.Info.ID})
+}
+
+func (u *User) takeback(ctx context.Context, msg protocol.Envelope) bool {
+	var req protocol.Takeback
+	game, done, ok := u.game(ctx, msg, &req, &req.UserID)
+	if !ok {
+		return done
+	}
+
+	undone, err := game.takeBack(u)
+	if err != nil {
+		return u.refuse(ctx, msg.ID, protocol.InvalidPayload, err.Error())
+	}
+
+	opponent := game.opponent(u)
+	clock := game.clock()
+	_ = opponent.tell(ctx, protocol.TakebackMessageType, protocol.Takeback{UserID: u.Info.ID, Undone: undone, Clock: clock})
+
+	return u.reply(ctx, protocol.TakebackMessageType, msg.ID, protocol.Takeback{UserID: opponent.Info.ID, Undone: undone, Clock: clock})
+}
+
+// game reads msg's payload into req and finds u's game against the user it
+// names. If either fails it replies with why, and done is whether that ended
+// the connection.
+func (u *User) game(ctx context.Context, msg protocol.Envelope, req any, with *uuid.UUID) (game *Game, done, ok bool) {
+	if err := json.Unmarshal(msg.Payload, req); err != nil {
+		return nil, u.refuse(ctx, msg.ID, protocol.MalformedPayload, err.Error()), false
+	}
+
+	game, ok = games.Edge(u.Info.ID, *with)
+	if !ok {
+		return nil, u.refuse(ctx, msg.ID, protocol.InvalidPayload, "no game with that user"), false
+	}
+
+	return game, false, true
+}
+
+// refuse replies with an error and reports whether the connection is done.
+func (u *User) refuse(ctx context.Context, id int, t protocol.ErrorType, message string) bool {
+	return u.reply(ctx, protocol.ErrorMessageType, id, protocol.Error{Type: t, Message: message})
+}
+
 // endGame removes the game between a and b and tells them both how it ended.
 // Removing it claims it, so a game only ends once.
 func endGame(ctx context.Context, a, b *User, reason string, winner chess.Side) {
-	if _, ok := games.RemoveEdge(a.Info.ID, b.Info.ID); !ok {
+	game, ok := games.RemoveEdge(a.Info.ID, b.Info.ID)
+	if !ok {
 		return
 	}
+	game.finish()
 
 	over := protocol.GameOver{Reason: reason}
 	if winner != 0 {
@@ -174,11 +428,11 @@ func endGame(ctx context.Context, a, b *User, reason string, winner chess.Side) 
 // dropGames ends every game the user is in, giving each to their opponent.
 func dropGames(id uuid.UUID) {
 	for _, game := range games.RemoveNode(id) {
-		var left, stayed *User
-		if game.white.Info.ID == id {
-			left, stayed = game.white, game.black
-		} else {
-			left, stayed = game.black, game.white
+		game.finish()
+
+		left, stayed := game.white, game.black
+		if left.Info.ID != id {
+			left, stayed = stayed, left
 		}
 
 		side, _ := game.side(stayed)

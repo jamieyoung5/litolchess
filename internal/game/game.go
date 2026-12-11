@@ -85,7 +85,7 @@ func Play() {
 		}
 
 		if u, ok := event.(update); ok {
-			u.apply()
+			return u.apply()
 		}
 
 		return stgui.Stay()

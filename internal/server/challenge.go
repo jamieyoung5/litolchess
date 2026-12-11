@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math/rand/v2"
 	"slices"
+	"time"
 	"uuid"
 
 	"github.com/jamieyoung5/gostrc"
@@ -16,7 +17,13 @@ import (
 // challenges is a directional graph where nodes are user ids, and edges are challenges
 var challenges = gostrc.NewDiGraph[uuid.UUID, *Challenge]()
 
-type Challenge struct{}
+// maxLimit is the longest clock a challenge can ask for.
+const maxLimit = 3 * time.Hour
+
+type Challenge struct {
+	// Limit is each side's time, zero for an untimed game.
+	Limit time.Duration
+}
 
 // challengeSettle answers a challenge. The recipient accepts or rejects it,
 // and the challenger can reject their own to withdraw it.
@@ -30,7 +37,7 @@ func (u *User) challengeSettle(ctx context.Context, msg protocol.Envelope) bool 
 	}
 
 	// Removing the challenge claims it, so only one answer ever gets through.
-	_, ok := challenges.RemoveEdge(req.UserID, u.Info.ID)
+	c, ok := challenges.RemoveEdge(req.UserID, u.Info.ID)
 	if !ok && !req.Accepted {
 		_, ok = challenges.RemoveEdge(u.Info.ID, req.UserID)
 	}
@@ -64,12 +71,12 @@ func (u *User) challengeSettle(ctx context.Context, msg protocol.Envelope) bool 
 		})
 	}
 
-	return u.reply(ctx, protocol.ChallengeMessageType, msg.ID, u.startGame(ctx, other))
+	return u.reply(ctx, protocol.ChallengeMessageType, msg.ID, u.startGame(ctx, other, c.Limit))
 }
 
 // startGame starts a game between u and the user whose challenge they
 // accepted, and returns what to tell u.
-func (u *User) startGame(ctx context.Context, other *User) protocol.ChallengeResponse {
+func (u *User) startGame(ctx context.Context, other *User, limit time.Duration) protocol.ChallengeResponse {
 	unavailable := protocol.ChallengeResponse{
 		UserID:  other.Info.ID,
 		Status:  protocol.RejectedChallengeStatus,
@@ -81,15 +88,17 @@ func (u *User) startGame(ctx context.Context, other *User) protocol.ChallengeRes
 		white, black = other, u
 	}
 
-	game := newGame(white, black)
+	game := newGame(white, black, limit)
 	if !games.AddEdge(u.Info.ID, other.Info.ID, game) {
 		// already playing each other
+		game.finish()
 		return unavailable
 	}
 
 	// They may have left since, after their games were ended.
 	if _, ok := store.Get(other.Info.ID); !ok {
 		games.RemoveEdge(u.Info.ID, other.Info.ID)
+		game.finish()
 		return unavailable
 	}
 
@@ -98,9 +107,11 @@ func (u *User) startGame(ctx context.Context, other *User) protocol.ChallengeRes
 		UserID: u.Info.ID,
 		Status: protocol.AcceptedChallengeStatus,
 		Side:   otherSide.String(),
+		Limit:  limit,
 	})
 	if err != nil {
 		games.RemoveEdge(u.Info.ID, other.Info.ID)
+		game.finish()
 		return unavailable
 	}
 
@@ -109,6 +120,7 @@ func (u *User) startGame(ctx context.Context, other *User) protocol.ChallengeRes
 		UserID: other.Info.ID,
 		Status: protocol.AcceptedChallengeStatus,
 		Side:   side.String(),
+		Limit:  limit,
 	}
 }
 
@@ -122,23 +134,24 @@ func (u *User) challenge(ctx context.Context, msg protocol.Envelope) bool {
 	}
 
 	if req.ID == u.Info.ID {
-		return u.reply(ctx, protocol.ErrorMessageType, msg.ID, protocol.Error{
-			Type:    protocol.InvalidPayload,
-			Message: "cannot challenge yourself",
-		})
+		return u.refuse(ctx, msg.ID, protocol.InvalidPayload, "cannot challenge yourself")
 	}
 
-	return u.reply(ctx, protocol.ChallengeMessageType, msg.ID, u.openChallenge(ctx, req.ID))
+	if req.Limit < 0 || req.Limit > maxLimit {
+		return u.refuse(ctx, msg.ID, protocol.InvalidPayload, "time limit out of range")
+	}
+
+	return u.reply(ctx, protocol.ChallengeMessageType, msg.ID, u.openChallenge(ctx, req.ID, req.Limit))
 }
 
 // openChallenge adds a challenge from u to the recipient and tells the recipient about it.
-func (u *User) openChallenge(ctx context.Context, to uuid.UUID) protocol.ChallengeResponse {
+func (u *User) openChallenge(ctx context.Context, to uuid.UUID, limit time.Duration) protocol.ChallengeResponse {
 	unavailable := protocol.ChallengeResponse{
 		UserID:  to,
 		Status:  protocol.RejectedChallengeStatus,
 		Context: protocol.RejectedUnavailable,
 	}
-	pending := protocol.ChallengeResponse{UserID: to, Status: protocol.PendingChallengeStatus}
+	pending := protocol.ChallengeResponse{UserID: to, Status: protocol.PendingChallengeStatus, Limit: limit}
 
 	recipient, ok := store.Get(to)
 	if !ok {
@@ -149,7 +162,7 @@ func (u *User) openChallenge(ctx context.Context, to uuid.UUID) protocol.Challen
 		return unavailable
 	}
 
-	if !challenges.AddEdge(u.Info.ID, to, &Challenge{}) {
+	if !challenges.AddEdge(u.Info.ID, to, &Challenge{Limit: limit}) {
 		// already pending
 		return pending
 	}
@@ -163,6 +176,7 @@ func (u *User) openChallenge(ctx context.Context, to uuid.UUID) protocol.Challen
 	err := recipient.notify(ctx, protocol.ChallengeResponse{
 		UserID: u.Info.ID,
 		Status: protocol.PendingChallengeStatus,
+		Limit:  limit,
 	})
 	if err != nil {
 		challenges.RemoveEdge(u.Info.ID, to)

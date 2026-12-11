@@ -90,10 +90,15 @@ func valueOf(input *widgets.Input) string {
 
 // localMenu is the configuration screen for local play.
 func localMenu(start func(limit time.Duration) stgui.Action) *stgui.Screen {
+	return timeMenu("littolchess", "enter: start   b: back   q: quit", start)
+}
+
+// timeMenu asks for a time control. b goes back.
+func timeMenu(title, help string, choose func(limit time.Duration) stgui.Action) *stgui.Screen {
 	rows := make([][]any, len(timeControls))
 	for i, limit := range timeControls {
 		rows[i] = []any{widgets.NewActionButton(timeControlName(limit), func() stgui.Action {
-			return start(limit)
+			return choose(limit)
 		})}
 	}
 
@@ -101,12 +106,12 @@ func localMenu(start func(limit time.Duration) stgui.Action) *stgui.Screen {
 	// which is the one bit of colour in the whole game.
 	options := widgets.NewContainer(stgui.NewGrid(rows, &stgui.GridStyle{
 		SelectedStyle: stgui.StyleReverse,
-	})).OnKey(quit)
+	})).OnKey(back)
 
 	return stgui.NewScreen(options.Focus(0, 0),
-		stgui.Row(widgets.NewLabel("littolchess")),
+		stgui.Row(widgets.NewLabel(title)),
 		stgui.Row(options),
-		stgui.Row(widgets.NewLabel("enter: start   q: quit")),
+		stgui.Row(widgets.NewLabel(help)),
 	)
 }
 
@@ -130,6 +135,15 @@ func promotionMenu(side chess.Side, choose func(piece byte) stgui.Action) *stgui
 		stgui.Row(widgets.NewLabel("promote to")),
 		stgui.Row(options),
 	)
+}
+
+// back is quit, plus b to go back a screen.
+func back(cursor *stgui.Cursor, input stgui.Input) stgui.Action {
+	if r, ok := input.Rune(); ok && r == 'b' {
+		return stgui.Close()
+	}
+
+	return quit(cursor, input)
 }
 
 // quit handles keys the menus don't use. q quits.

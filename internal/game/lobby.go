@@ -3,7 +3,9 @@ package game
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
+	"slices"
 	"time"
 	"uuid"
 
@@ -32,17 +34,21 @@ type lobby struct {
 
 	// online is everyone but us.
 	online []protocol.UserInfo
-	// sent and received are the challenges waiting on them and on us.
-	sent     map[uuid.UUID]bool
-	received map[uuid.UUID]bool
-	// games are the boards we're playing on, by opponent.
+	// sent and received are the challenges waiting on them and on us, with
+	// the time each asks for.
+	sent     map[uuid.UUID]time.Duration
+	received map[uuid.UUID]time.Duration
+	// games are the boards we're playing on, by opponent, and order is the
+	// order they were started in, for flipping between them.
 	games map[uuid.UUID]*Board
+	order []uuid.UUID
 	// lastID numbers our requests, so replies can be told from notices.
 	lastID int
 
 	screen  *stgui.Screen
 	players *stgui.Grid
-	status  *widgets.Label
+	// status is shown on the lobby and on every game.
+	status *widgets.Label
 	// said counts status messages, so an old one's timer leaves a newer one up.
 	said int
 
@@ -54,8 +60,8 @@ func newLobby(c *websocket.Conn, id uuid.UUID, name string, send func(events.Eve
 		conn:     c,
 		id:       id,
 		send:     send,
-		sent:     make(map[uuid.UUID]bool),
-		received: make(map[uuid.UUID]bool),
+		sent:     make(map[uuid.UUID]time.Duration),
+		received: make(map[uuid.UUID]time.Duration),
 		games:    make(map[uuid.UUID]*Board),
 		players:  stgui.NewGrid(nil, &stgui.GridStyle{VerticalDivider: " ", SelectedStyle: stgui.StyleReverse}),
 		status:   widgets.NewLabel(""),
@@ -75,7 +81,8 @@ func newLobby(c *websocket.Conn, id uuid.UUID, name string, send func(events.Eve
 	return l
 }
 
-// refresh rebuilds the player list, keeping the cursor on the grid.
+// refresh rebuilds the player list and the game headers, keeping the cursor
+// on the grid.
 func (l *lobby) refresh() {
 	taken := make(map[string]int)
 	for _, u := range l.online {
@@ -89,7 +96,7 @@ func (l *lobby) refresh() {
 			name += " #" + u.DisplayID
 		}
 
-		rows = append(rows, append([]any{widgets.NewLabel(name)}, l.actions(u.ID)...))
+		rows = append(rows, append([]any{widgets.NewLabel(name)}, l.actions(u)...))
 	}
 	if len(rows) == 0 {
 		rows = append(rows, []any{widgets.NewLabel("nobody else is here")})
@@ -104,10 +111,18 @@ func (l *lobby) refresh() {
 	cols, _ := l.players.Size()
 	cursor := l.screen.Cursor
 	cursor.MoveTo(max(0, min(cursor.Row, len(rows)-1)), max(0, min(cursor.Col, cols-1)))
+
+	for i, id := range l.order {
+		board := l.games[id]
+		board.online.header.Text = fmt.Sprintf("vs %s, %s   game %d of %d",
+			l.name(id), timeControlName(board.clock.limit), i+1, len(l.order))
+	}
 }
 
 // actions are what can be done about a player, given what's between us.
-func (l *lobby) actions(id uuid.UUID) []any {
+func (l *lobby) actions(u protocol.UserInfo) []any {
+	id := u.ID
+
 	button := func(label string, do func()) any {
 		return widgets.NewActionButton(label, func() stgui.Action {
 			do()
@@ -129,24 +144,31 @@ func (l *lobby) actions(id uuid.UUID) []any {
 		}
 	}
 
-	switch {
-	case l.received[id]:
+	if limit, ok := l.received[id]; ok {
 		return []any{
 			button("accept", func() { l.settle(id, true) }),
 			button("reject", func() { l.settle(id, false) }),
-		}
-	case l.sent[id]:
-		return []any{
-			widgets.NewLabel("challenged"),
-			button("cancel", func() { l.settle(id, false) }),
+			widgets.NewLabel(timeControlName(limit)),
 		}
 	}
 
-	return []any{button("challenge", func() { l.challenge(id) })}
+	if limit, ok := l.sent[id]; ok {
+		return []any{
+			button("cancel", func() { l.settle(id, false) }),
+			widgets.NewLabel("challenged, " + timeControlName(limit)),
+		}
+	}
+
+	return []any{widgets.NewActionButton("challenge", func() stgui.Action {
+		return stgui.Push(timeMenu("challenge "+u.Name, "enter: send   b: back   q: quit", func(limit time.Duration) stgui.Action {
+			l.challenge(id, limit)
+			return stgui.Close()
+		}))
+	})}
 }
 
-func (l *lobby) challenge(to uuid.UUID) {
-	l.request(protocol.ChallengeMessageType, protocol.ChallengeRequest{ID: to})
+func (l *lobby) challenge(to uuid.UUID, limit time.Duration) {
+	l.request(protocol.ChallengeMessageType, protocol.ChallengeRequest{ID: to, Limit: limit})
 }
 
 // settle accepts or rejects a challenge from them, or withdraws ours.
@@ -185,64 +207,88 @@ func (l *lobby) say(text string) {
 
 	said := l.said
 	time.AfterFunc(statusFor, func() {
-		l.send(update{apply: func() {
+		l.send(quietly(func() {
 			if l.said == said {
 				l.status.Text = ""
 			}
-		}})
+		}))
 	})
 }
 
-// newGame sets up the board for a game against them, playing side.
-func (l *lobby) newGame(with uuid.UUID, side chess.Side) {
-	l.games[with] = newOnlineBoard(side,
-		func(m chess.Move) {
+// newGame sets up the board for a game against them.
+func (l *lobby) newGame(with uuid.UUID, side chess.Side, limit time.Duration) *Board {
+	board := newOnlineBoard(limit, &online{
+		side: side,
+		move: func(m chess.Move) {
 			l.request(protocol.MoveMessageType, protocol.Move{UserID: with, Move: m})
 		},
-		func() {
+		resign: func() {
 			l.request(protocol.ResignMessageType, protocol.Resign{UserID: with})
 		},
-	)
+		draw: func() {
+			l.request(protocol.DrawMessageType, protocol.Draw{UserID: with})
+		},
+		takeback: func() {
+			l.request(protocol.TakebackMessageType, protocol.Takeback{UserID: with})
+		},
+		flip: func(step int) stgui.Action {
+			return l.flip(with, step)
+		},
+		header: widgets.NewLabel(""),
+		notice: l.status,
+	})
+
+	l.games[with] = board
+	l.order = append(l.order, with)
+
+	return board
 }
 
-// moved plays a move the server accepted in the game against them.
-func (l *lobby) moved(m protocol.Move) {
-	if board, ok := l.games[m.UserID]; ok {
-		board.receive(m.Move)
-		l.refresh()
+// flip goes from the game against one player to another game, step places
+// along.
+func (l *lobby) flip(from uuid.UUID, step int) stgui.Action {
+	if len(l.order) == 0 {
+		return stgui.Close()
 	}
+
+	// A game that's over has left the order, so flipping from it starts at
+	// the first.
+	i := slices.Index(l.order, from)
+	if i < 0 {
+		i, step = 0, 0
+	}
+
+	next := l.order[((i+step)%len(l.order)+len(l.order))%len(l.order)]
+	if next == from {
+		l.say("no other games")
+		return stgui.Stay()
+	}
+
+	return stgui.Replace(l.games[next].Screen())
 }
 
-// gameOver ends the game against them.
-func (l *lobby) gameOver(over protocol.GameOver) {
-	board, ok := l.games[over.UserID]
-	if !ok {
-		return
-	}
-
-	winner, _ := chess.ParseSide(over.Winner)
-	board.stop(over.Reason, winner)
-	delete(l.games, over.UserID)
-
-	result := "draw"
-	if winner != 0 {
-		result = winner.String() + " wins"
-	}
-	l.say("game with " + l.name(over.UserID) + " over: " + over.Reason + ", " + result)
-	l.refresh()
+// endGame forgets the game against them, once its board has been stopped.
+func (l *lobby) endGame(with uuid.UUID) {
+	delete(l.games, with)
+	l.order = slices.DeleteFunc(l.order, func(id uuid.UUID) bool { return id == with })
 }
 
 // listen hands server messages to the event loop until the connection drops.
+// While it runs, the clocks of our games tick.
 func (l *lobby) listen() {
 	send := l.send
+
+	done := make(chan struct{})
+	defer close(done)
+	go l.tick(done)
 
 	for {
 		var msg protocol.Envelope
 		if err := wsjson.Read(context.Background(), l.conn, &msg); err != nil {
-			send(update{apply: func() {
+			send(quietly(func() {
 				l.said++
 				l.status.Text = "disconnected"
-			}})
+			}))
 			return
 		}
 
@@ -250,28 +296,57 @@ func (l *lobby) listen() {
 		case protocol.UsersMessageType:
 			var online []protocol.UserInfo
 			if json.Unmarshal(msg.Payload, &online) == nil {
-				send(update{apply: func() { l.setOnline(online) }})
+				send(quietly(func() { l.setOnline(online) }))
 			}
 		case protocol.ChallengeMessageType:
 			var resp protocol.ChallengeResponse
 			if json.Unmarshal(msg.Payload, &resp) == nil {
-				send(update{apply: func() { l.challenged(msg.ID, resp) }})
+				send(update{apply: func() stgui.Action { return l.challenged(msg.ID, resp) }})
 			}
 		case protocol.MoveMessageType:
 			var m protocol.Move
 			if json.Unmarshal(msg.Payload, &m) == nil {
-				send(update{apply: func() { l.moved(m) }})
+				send(quietly(func() { l.moved(m) }))
+			}
+		case protocol.DrawMessageType:
+			var d protocol.Draw
+			if json.Unmarshal(msg.Payload, &d) == nil {
+				send(quietly(func() { l.offered(msg.ID, d.UserID, "draw") }))
+			}
+		case protocol.TakebackMessageType:
+			var t protocol.Takeback
+			if json.Unmarshal(msg.Payload, &t) == nil {
+				send(quietly(func() { l.tookBack(msg.ID, t) }))
 			}
 		case protocol.GameOverMessageType:
 			var over protocol.GameOver
 			if json.Unmarshal(msg.Payload, &over) == nil {
-				send(update{apply: func() { l.gameOver(over) }})
+				send(quietly(func() { l.gameOver(over) }))
 			}
 		case protocol.ErrorMessageType:
 			var e protocol.Error
 			if json.Unmarshal(msg.Payload, &e) == nil {
-				send(update{apply: func() { l.say(e.Message) }})
+				send(quietly(func() { l.say(e.Message) }))
 			}
+		}
+	}
+}
+
+// tick runs the clocks of our games once a second until done.
+func (l *lobby) tick(done <-chan struct{}) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+			l.send(quietly(func() {
+				for _, board := range l.games {
+					board.Tick(time.Second)
+				}
+			}))
 		}
 	}
 }
@@ -289,8 +364,8 @@ func (l *lobby) setOnline(online []protocol.UserInfo) {
 		}
 	}
 
-	for _, m := range []map[uuid.UUID]bool{l.sent, l.received} {
-		maps.DeleteFunc(m, func(id uuid.UUID, _ bool) bool { return !here[id] })
+	for _, m := range []map[uuid.UUID]time.Duration{l.sent, l.received} {
+		maps.DeleteFunc(m, func(id uuid.UUID, _ time.Duration) bool { return !here[id] })
 	}
 
 	// The server ends their games too, but its notice can't be relied on to
@@ -298,7 +373,7 @@ func (l *lobby) setOnline(online []protocol.UserInfo) {
 	for id, board := range l.games {
 		if !here[id] {
 			board.stop("opponent left", board.online.side)
-			delete(l.games, id)
+			l.endGame(id)
 		}
 	}
 
@@ -306,17 +381,21 @@ func (l *lobby) setOnline(online []protocol.UserInfo) {
 }
 
 // challenged applies a challenge update. A non-zero id is the reply to one of
-// our requests, zero is a notice from the server.
-func (l *lobby) challenged(id int, resp protocol.ChallengeResponse) {
+// our requests, zero is a notice from the server. Accepting a challenge takes
+// us to the game.
+func (l *lobby) challenged(id int, resp protocol.ChallengeResponse) stgui.Action {
 	who := resp.UserID
-	sent, received := l.sent[who], l.received[who]
+	_, sent := l.sent[who]
+	_, received := l.received[who]
+	action := stgui.Stay()
 
 	switch resp.Status {
 	case protocol.PendingChallengeStatus:
 		if id != 0 {
-			l.sent[who] = true
+			l.sent[who] = resp.Limit
 		} else {
-			l.received[who] = true
+			l.received[who] = resp.Limit
+			l.say(l.name(who) + " challenges you, " + timeControlName(resp.Limit))
 		}
 
 	case protocol.AcceptedChallengeStatus:
@@ -328,8 +407,13 @@ func (l *lobby) challenged(id int, resp protocol.ChallengeResponse) {
 			l.say("server sent a game with no side")
 			break
 		}
-		l.newGame(who, side)
-		l.say("playing " + l.name(who) + " as " + side.String())
+
+		board := l.newGame(who, side, resp.Limit)
+		if id != 0 {
+			action = stgui.Push(board.Screen())
+		} else {
+			l.say(l.name(who) + " accepted, you play " + side.String())
+		}
 
 	case protocol.RejectedChallengeStatus:
 		delete(l.sent, who)
@@ -345,6 +429,84 @@ func (l *lobby) challenged(id int, resp protocol.ChallengeResponse) {
 		}
 	}
 
+	l.refresh()
+	return action
+}
+
+// moved plays a move the server accepted.
+func (l *lobby) moved(m protocol.Move) {
+	board, ok := l.games[m.UserID]
+	if !ok {
+		return
+	}
+
+	board.receive(m.Move)
+	if m.Clock != nil {
+		board.setClock(m.Clock.White, m.Clock.Black)
+	}
+
+	l.refresh()
+}
+
+// offered shows a draw or takeback being asked for, by us if it's the reply
+// to our request.
+func (l *lobby) offered(id int, with uuid.UUID, what string) {
+	board, ok := l.games[with]
+	if !ok {
+		return
+	}
+
+	side := board.online.side
+	if id == 0 {
+		side = side.Other()
+		l.say(l.name(with) + " asks for a " + what)
+	}
+
+	// The board clears a draw offer the same way the server does, when the
+	// side asked makes a move instead.
+	if what == "draw" {
+		board.offer = side
+	}
+
+	board.offered(what, side)
+}
+
+// tookBack shows a takeback being asked for, or plays one that was agreed.
+func (l *lobby) tookBack(id int, t protocol.Takeback) {
+	board, ok := l.games[t.UserID]
+	if !ok {
+		return
+	}
+
+	if t.Undone == 0 {
+		l.offered(id, t.UserID, "takeback")
+		return
+	}
+
+	board.takeBack(t.Undone)
+	if t.Clock != nil {
+		board.setClock(t.Clock.White, t.Clock.Black)
+	}
+
+	l.refresh()
+}
+
+// gameOver ends the game against them.
+func (l *lobby) gameOver(over protocol.GameOver) {
+	board, ok := l.games[over.UserID]
+	if !ok {
+		return
+	}
+
+	winner, _ := chess.ParseSide(over.Winner)
+	board.stop(over.Reason, winner)
+	l.endGame(over.UserID)
+
+	result := "draw"
+	if winner != 0 {
+		result = winner.String() + " wins"
+	}
+	l.say("game with " + l.name(over.UserID) + " over: " + over.Reason + ", " + result)
 	l.refresh()
 }
 

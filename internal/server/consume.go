@@ -42,6 +42,10 @@ func (u *User) handle(ctx context.Context, msg protocol.Envelope) bool {
 		return u.move(ctx, msg)
 	case protocol.ResignMessageType:
 		return u.resign(ctx, msg)
+	case protocol.DrawMessageType:
+		return u.draw(ctx, msg)
+	case protocol.TakebackMessageType:
+		return u.takeback(ctx, msg)
 	default:
 		return true
 	}
