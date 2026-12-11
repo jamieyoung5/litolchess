@@ -31,6 +31,8 @@ func handleConn(log *zap.Logger) http.HandlerFunc {
 		user := newUser(c, startPublisher(ctx, c), log)
 		defer func() {
 			store.Remove(user.Info.ID)
+			dropChallenges(user.Info.ID)
+			dropGames(user.Info.ID)
 			broadcastUsers()
 		}()
 

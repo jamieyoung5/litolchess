@@ -1,27 +1,21 @@
 package game
 
 import (
-	"maps"
 	"time"
+
+	"github.com/jamieyoung5/littolchess/internal/chess"
 )
 
 // snapshot is everything a move changes. Taking a copy is a lot simpler than
 // working out how to undo each kind of move, and the position is only an array.
 type snapshot struct {
-	pieces [size][size]byte
-	moved  [size][size]bool
-
-	turn                   Side
-	passantRow, passantCol int
-	halfmoves              int
-	repeats                int
-	seen                   map[string]int
+	pos chess.Position
 
 	action string
 	over   bool
 	drawn  bool
-	winner Side
-	offer  Side
+	winner chess.Side
+	offer  chess.Side
 
 	white, black time.Duration
 
@@ -32,21 +26,14 @@ type snapshot struct {
 // save records the position before something that can be taken back.
 func (b *Board) save() {
 	b.history = append(b.history, snapshot{
-		pieces:     b.pieces,
-		moved:      b.moved,
-		turn:       b.turn,
-		passantRow: b.passantRow,
-		passantCol: b.passantCol,
-		halfmoves:  b.halfmoves,
-		repeats:    b.repeats,
-		seen:       maps.Clone(b.seen),
-		action:     b.action,
-		over:       b.over,
-		drawn:      b.drawn,
-		winner:     b.winner,
-		offer:      b.offer,
-		white:      b.timeLeft(White),
-		black:      b.timeLeft(Black),
+		pos:    b.pos.Clone(),
+		action: b.action,
+		over:   b.over,
+		drawn:  b.drawn,
+		winner: b.winner,
+		offer:  b.offer,
+		white:  b.timeLeft(chess.White),
+		black:  b.timeLeft(chess.Black),
 	})
 }
 
@@ -66,7 +53,7 @@ func (b *Board) Undo() {
 		return
 	}
 
-	for b.automatic != nil && b.automatic(b.turn) {
+	for b.automatic != nil && b.automatic(b.pos.Turn()) {
 		if _, ok := b.undoOne(); !ok {
 			break
 		}
@@ -85,13 +72,7 @@ func (b *Board) undoOne() (string, bool) {
 	last := b.history[len(b.history)-1]
 	b.history = b.history[:len(b.history)-1]
 
-	b.pieces = last.pieces
-	b.moved = last.moved
-	b.turn = last.turn
-	b.passantRow, b.passantCol = last.passantRow, last.passantCol
-	b.halfmoves = last.halfmoves
-	b.repeats = last.repeats
-	b.seen = last.seen
+	b.pos = last.pos
 	b.action = last.action
 	b.over = last.over
 	b.drawn = last.drawn
@@ -116,8 +97,8 @@ func (b *Board) resign() {
 	}
 
 	b.save()
-	b.winner = b.turn.Other()
-	b.end(b.turn.String() + " resigns")
+	b.winner = b.pos.Turn().Other()
+	b.end(b.pos.Turn().String() + " resigns")
 	b.describe("the resignation")
 }
 
@@ -127,7 +108,7 @@ func (b *Board) proposeDraw() {
 		return
 	}
 
-	if b.offer == b.turn.Other() {
+	if b.offer == b.pos.Turn().Other() {
 		b.save()
 		b.end("draw agreed")
 		b.describe("the draw")
@@ -135,11 +116,11 @@ func (b *Board) proposeDraw() {
 		return
 	}
 
-	b.offer = b.turn
-	b.setStatus(b.turn.String() + " offers a draw")
+	b.offer = b.pos.Turn()
+	b.setStatus(b.pos.Turn().String() + " offers a draw")
 }
 
-func (b *Board) timeLeft(side Side) time.Duration {
+func (b *Board) timeLeft(side chess.Side) time.Duration {
 	if !b.clock.On() {
 		return 0
 	}

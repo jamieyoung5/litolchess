@@ -54,6 +54,29 @@ func (u *User) send(ctx context.Context, v any) error {
 	}
 }
 
+// reply sends v to the user and reports whether the connection is done.
+func (u *User) reply(ctx context.Context, t protocol.MessageType, id int, v any) bool {
+	msg, err := envelope(t, id, v)
+	if err == nil {
+		err = u.send(ctx, msg)
+	}
+	if err != nil {
+		_ = u.conn.Close(protocol.StatusResponseTimeout, err.Error())
+		return true
+	}
+
+	return false
+}
+
+func envelope(t protocol.MessageType, id int, v any) (protocol.Envelope, error) {
+	payload, err := json.Marshal(v)
+	if err != nil {
+		return protocol.Envelope{}, err
+	}
+
+	return protocol.Envelope{Type: t, ID: id, Payload: payload}, nil
+}
+
 // broadcastUsers tells every registered user who is online.
 func broadcastUsers() {
 	users := store.Values()

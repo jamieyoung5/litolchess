@@ -7,6 +7,8 @@ import (
 
 	"github.com/jamieyoung5/stgui"
 	"github.com/jamieyoung5/stgui/widgets"
+
+	"github.com/jamieyoung5/littolchess/internal/chess"
 )
 
 // timeControls are the games on offer, in menu order. A zero limit is untimed.
@@ -78,32 +80,6 @@ func onlineMenu(join func(addr, name string) (stgui.Action, error)) *stgui.Scree
 	)
 }
 
-// lobby is where you wait once connected. It returns the users label so the
-// connection can keep it current. Leaving hangs up.
-func lobby(name string, leave func()) (*stgui.Screen, *widgets.Label) {
-	users := widgets.NewLabel("")
-
-	options := widgets.NewContainer(stgui.NewGrid([][]any{
-		{widgets.NewActionButton("leave", func() stgui.Action {
-			leave()
-			return stgui.Close()
-		})},
-	}, &stgui.GridStyle{
-		SelectedStyle: stgui.StyleReverse,
-	})).OnKey(quit)
-
-	screen := stgui.NewScreen(options.Focus(0, 0),
-		stgui.Row(widgets.NewLabel("littolchess")),
-		stgui.Row(widgets.NewLabel("connected as "+name)),
-		stgui.Row(widgets.NewLabel("online:")),
-		stgui.Row(users),
-		stgui.Row(options),
-		stgui.Row(widgets.NewLabel("q: quit")),
-	)
-
-	return screen, users
-}
-
 func valueOf(input *widgets.Input) string {
 	if input.Value == "" {
 		return input.Placeholder
@@ -135,12 +111,12 @@ func localMenu(start func(limit time.Duration) stgui.Action) *stgui.Screen {
 }
 
 // promotionMenu asks what a pawn on the far rank becomes.
-func promotionMenu(side Side, choose func(piece byte) stgui.Action) *stgui.Screen {
+func promotionMenu(side chess.Side, choose func(piece byte) stgui.Action) *stgui.Screen {
 	kinds := []byte{'Q', 'R', 'B', 'N'}
 
 	row := make([]any, len(kinds))
 	for i, k := range kinds {
-		row[i] = widgets.NewActionButton(glyph(pieceOf(side, k)), func() stgui.Action {
+		row[i] = widgets.NewActionButton(glyph(chess.PieceOf(side, k)), func() stgui.Action {
 			return choose(k)
 		})
 	}
