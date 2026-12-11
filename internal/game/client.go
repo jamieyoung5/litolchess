@@ -23,10 +23,18 @@ const version = "0.1"
 const joinTimeout = 5 * time.Second
 
 // update is a change to the screen from the connection. It runs on the event
-// loop, where widgets are safe to touch.
+// loop, where widgets are safe to touch, and says where the app goes next.
 type update struct {
 	events.Msg
-	apply func()
+	apply func() stgui.Action
+}
+
+// quietly is an update that leaves the app where it is.
+func quietly(apply func()) update {
+	return update{apply: func() stgui.Action {
+		apply()
+		return stgui.Stay()
+	}}
 }
 
 // join connects to the server at addr and registers as name. Server messages

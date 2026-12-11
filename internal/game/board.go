@@ -48,10 +48,16 @@ var glyphs = map[byte]rune{
 	'k': '♚', 'q': '♛', 'r': '♜', 'b': '♝', 'n': '♞', 'p': '♟',
 }
 
+const localHelp = "enter: pick up   u: undo   d: draw\nr: resign   +/-: size   q: quit"
+
 type Board struct {
 	grid   *stgui.Grid
 	pos    chess.Position
 	status *widgets.Label
+	help   *widgets.Label
+
+	// flipped turns the board round, for black.
+	flipped bool
 
 	clock *Clock
 
@@ -105,12 +111,13 @@ func NewBoard(startingPos [size]string, clock *Clock) *Board {
 		grid:   stgui.NewEmptyGrid(size, size, style),
 		pos:    chess.NewPosition(startingPos),
 		status: widgets.NewLabel(""),
+		help:   widgets.NewLabel(localHelp),
 		clock:  clock,
 		curRow: startRow,
 		curCol: startCol,
 	}
 
-	b.setStatus("enter: pick up   u: undo   d: draw\nr: resign   +/-: size   q: quit")
+	b.setStatus("")
 	b.draw()
 
 	return b
@@ -121,26 +128,49 @@ func (b *Board) Screen() *stgui.Screen {
 	container := widgets.NewContainer(b.grid).OnKey(b.onKey)
 	board := view{Container: container, board: b}
 
-	return stgui.NewScreen(stgui.NewCursor(board, b.grid, b.curRow, b.curCol),
+	cursor := stgui.NewCursor(board, b.grid, b.curRow, b.curCol)
+
+	if b.online != nil {
+		return stgui.NewScreen(cursor,
+			stgui.Row(b.online.header),
+			stgui.Row(board),
+			stgui.Row(b.status),
+			stgui.Row(b.online.notice),
+			stgui.Row(b.help),
+		)
+	}
+
+	return stgui.NewScreen(cursor,
 		stgui.Row(board),
 		stgui.Row(b.status),
+		stgui.Row(b.help),
 	)
+}
+
+// orient turns a square on the screen into the square on the board, and back.
+func (b *Board) orient(row, col int) (int, int) {
+	if b.flipped {
+		return size - 1 - row, size - 1 - col
+	}
+
+	return row, col
 }
 
 func (b *Board) draw() {
 	b.grid.Each(func(row, col int, cell *stgui.Cell) {
-		piece := b.pos.Piece(row, col)
+		r, c := b.orient(row, col)
+		piece := b.pos.Piece(r, c)
 
 		// A piece in hand is off the board until it's put down, which marks
 		// where it came from without a second style.
-		if b.holding != 0 && row == b.fromRow && col == b.fromCol {
+		if b.holding != 0 && r == b.fromRow && c == b.fromCol {
 			piece = 0
 		}
 
 		w, h := b.square()
 
 		b.grid.Set(row, col, squareText(piece,
-			canReach(b.legal, row, col),
+			canReach(b.legal, r, c),
 			row == b.curRow && col == b.curCol, w, h))
 
 		cell.Style = ""
@@ -152,33 +182,21 @@ func (b *Board) draw() {
 
 func (b *Board) onKey(cursor *stgui.Cursor, input stgui.Input) stgui.Action {
 	if key, ok := input.Rune(); ok {
+		if b.online != nil {
+			if action, ok := b.onlineKey(key); ok {
+				return action
+			}
+		}
+
 		switch key {
 		case 'q':
 			return stgui.Quit()
 		case 'u':
-			if b.online != nil {
-				b.setStatus("no takebacks online")
-				break
-			}
 			b.Undo()
 		case 'd':
-			if b.online != nil {
-				b.setStatus("no draw offers online")
-				break
-			}
 			b.proposeDraw()
 		case 'r':
-			if b.online != nil {
-				if !b.over {
-					b.online.resign()
-				}
-				break
-			}
 			b.resign()
-		case 'b':
-			if b.online != nil {
-				return stgui.Close()
-			}
 		case '+', '=':
 			b.Resize(1)
 		case '-', '_':
@@ -197,7 +215,7 @@ func (b *Board) onKey(cursor *stgui.Cursor, input stgui.Input) stgui.Action {
 		return stgui.Close()
 	}
 
-	row, col := cursor.Row, cursor.Col
+	row, col := b.orient(cursor.Row, cursor.Col)
 
 	switch {
 	case !b.ourTurn():
@@ -366,6 +384,12 @@ func (b *Board) Tick(d time.Duration) {
 
 	turn := b.pos.Turn()
 	if !b.clock.Tick(turn, d) {
+		// Online, the server says when time is up.
+		if b.online != nil {
+			b.refresh()
+			return
+		}
+
 		b.over = true
 		b.winner = turn.Other()
 		b.setStatus(turn.String() + " ran out of time")
@@ -391,7 +415,9 @@ func (b *Board) refresh() {
 		lines = append(lines, b.sideClock(chess.White)+"   "+b.sideClock(chess.Black))
 	}
 
-	lines = append(lines, b.action)
+	if b.action != "" {
+		lines = append(lines, b.action)
+	}
 
 	switch {
 	case b.over && b.drawn:
@@ -457,18 +483,19 @@ func (v view) RenderLines() []string {
 		// The digit goes on the line the pieces of that rank sit on.
 		label := " "
 		if i%h == (h-1)/2 {
-			label = strconv.Itoa(size - i/h)
+			row, _ := v.board.orient(i/h, 0)
+			label = strconv.Itoa(size - row)
 		}
 
 		out = append(out, styleCoord+label+reset+rank)
 	}
 
-	return append(out, filesLine(w))
+	return append(out, v.board.filesLine(w))
 }
 
 // filesLine is the letters along the bottom, each under the middle of its
 // column rather than a column off it.
-func filesLine(w int) string {
+func (b *Board) filesLine(w int) string {
 	var sb strings.Builder
 	sb.WriteString(styleCoord)
 
@@ -478,7 +505,8 @@ func filesLine(w int) string {
 			sb.WriteByte(' ')
 		}
 
-		sb.WriteByte(byte('a' + col))
+		_, file := b.orient(0, col)
+		sb.WriteByte(byte('a' + file))
 	}
 
 	sb.WriteString(reset)
