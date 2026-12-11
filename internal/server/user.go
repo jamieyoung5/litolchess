@@ -8,7 +8,6 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/coder/websocket"
 	"github.com/jamieyoung5/gostrc/cache"
 	"go.uber.org/zap"
 
@@ -27,12 +26,12 @@ type Client struct {
 type User struct {
 	Info   protocol.UserInfo
 	Client *Client
-	conn   *websocket.Conn
+	conn   protocol.Conn
 	queue  chan<- any
 	log    *zap.Logger
 }
 
-func newUser(c *websocket.Conn, queue chan<- any, log *zap.Logger) *User {
+func newUser(c protocol.Conn, queue chan<- any, log *zap.Logger) *User {
 	return &User{
 		Info:  protocol.UserInfo{ID: uuid.New()},
 		conn:  c,

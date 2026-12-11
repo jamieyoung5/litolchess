@@ -9,7 +9,6 @@ import (
 	"uuid"
 
 	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 	"github.com/jamieyoung5/stgui"
 	"github.com/jamieyoung5/stgui/events"
 
@@ -61,19 +60,19 @@ func join(addr, name string, send func(events.Event)) (stgui.Action, error) {
 }
 
 // register signs in as name and returns the id the server gave us.
-func register(ctx context.Context, c *websocket.Conn, name string) (uuid.UUID, error) {
+func register(ctx context.Context, c protocol.Conn, name string) (uuid.UUID, error) {
 	payload, err := json.Marshal(protocol.RegisterRequest{Name: name, ClientVersion: version})
 	if err != nil {
 		return uuid.Nil(), err
 	}
 
-	err = wsjson.Write(ctx, c, protocol.Envelope{Type: protocol.RegisterMessageType, Payload: payload})
+	err = protocol.Write(ctx, c, protocol.Envelope{Type: protocol.RegisterMessageType, Payload: payload})
 	if err != nil {
 		return uuid.Nil(), errors.New("couldn't register")
 	}
 
 	var resp protocol.RegisterResponse
-	if err := wsjson.Read(ctx, c, &resp); err != nil {
+	if err := protocol.Read(ctx, c, &resp); err != nil {
 		var closed websocket.CloseError
 		if errors.As(err, &closed) {
 			return uuid.Nil(), fmt.Errorf("refused: %s", closed.Reason)
@@ -90,10 +89,10 @@ func register(ctx context.Context, c *websocket.Conn, name string) (uuid.UUID, e
 }
 
 // leave deregisters and closes the connection.
-func leave(c *websocket.Conn) {
+func leave(c protocol.Conn) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 
-	_ = wsjson.Write(ctx, c, protocol.Envelope{Type: protocol.DeregisterMessageType})
+	_ = protocol.Write(ctx, c, protocol.Envelope{Type: protocol.DeregisterMessageType})
 	_ = c.Close(websocket.StatusNormalClosure, "")
 }

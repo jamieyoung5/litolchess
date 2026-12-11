@@ -1,4 +1,4 @@
-.PHONY: all build run run-server test clean fmt vet check
+.PHONY: all build run run-server test clean fmt vet check mocks
 
 all: check
 
@@ -22,5 +22,8 @@ fmt:
 
 vet:
 	go vet ./...
+
+mocks:
+	mockery
 
 check: fmt vet test

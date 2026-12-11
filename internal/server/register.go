@@ -18,7 +18,7 @@ func register(ctx context.Context, u *User) error {
 	defer cancel()
 
 	var msg protocol.Envelope
-	if err := read(ctx, u.conn, &msg); err != nil {
+	if err := protocol.Read(ctx, u.conn, &msg); err != nil {
 		return errors.New("malformed message")
 	}
 

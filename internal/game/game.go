@@ -54,7 +54,7 @@ func (g *Game) player(side chess.Side) Player {
 // playEngines lets engines answer until it's a human's turn again. Two engines
 // would play the whole game here, without the screen catching up in between.
 func (g *Game) playEngines() {
-	for {
+	for !g.board.over {
 		engine, ok := g.player(g.board.Turn()).(Engine)
 		if !ok {
 			return
