@@ -4,6 +4,8 @@ github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/jamieyoung5/gostrc v1.3.1 h1:yZ4Tr7UUh3Bh0PKeToH4nCh2upUpRDUhJLOp4epstfA=
 github.com/jamieyoung5/gostrc v1.3.1/go.mod h1:ugSwIRlE31ZZXw3nq3vWV+KKq+HFj34fUNRMta24FSU=
+github.com/jamieyoung5/gostrc v1.3.2 h1:jb7B0i1kc7+LMPuHk9XiQcjymiocFVtTmZbQlNvjGyU=
+github.com/jamieyoung5/gostrc v1.3.2/go.mod h1:ugSwIRlE31ZZXw3nq3vWV+KKq+HFj34fUNRMta24FSU=
 github.com/jamieyoung5/stgui v1.1.9 h1:H3t01EKctVW/X53dBvPL4oi5jgna1xrMMD4Qcj/8cXE=
 github.com/jamieyoung5/stgui v1.1.9/go.mod h1:gwPu/fmCnOCj8mz0af3wQLoI2/52+QRHPlKZb3uzsLU=
 github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=

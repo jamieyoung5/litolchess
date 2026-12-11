@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/coder/websocket v1.8.15
-	github.com/jamieyoung5/gostrc v1.3.1
+	github.com/jamieyoung5/gostrc v1.3.2
 	github.com/jamieyoung5/stgui v1.1.9
 	go.uber.org/zap v1.28.0
 )

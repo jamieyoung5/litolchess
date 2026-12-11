@@ -3,6 +3,8 @@ package game
 import (
 	"fmt"
 	"time"
+
+	"github.com/jamieyoung5/littolchess/internal/chess"
 )
 
 // Clock is the time each side has left. A zero limit means an untimed game and
@@ -23,8 +25,8 @@ func (c *Clock) On() bool {
 }
 
 // Left is the time side has to play with.
-func (c *Clock) Left(side Side) time.Duration {
-	if side == White {
+func (c *Clock) Left(side chess.Side) time.Duration {
+	if side == chess.White {
 		return c.white
 	}
 
@@ -32,10 +34,10 @@ func (c *Clock) Left(side Side) time.Duration {
 }
 
 // Tick takes d off side's time and reports whether any is left.
-func (c *Clock) Tick(side Side, d time.Duration) bool {
+func (c *Clock) Tick(side chess.Side, d time.Duration) bool {
 	left := max(c.Left(side)-d, 0)
 
-	if side == White {
+	if side == chess.White {
 		c.white = left
 	} else {
 		c.black = left

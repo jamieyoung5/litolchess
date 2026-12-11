@@ -36,6 +36,12 @@ func (u *User) handle(ctx context.Context, msg protocol.Envelope) bool {
 		return u.deregister()
 	case protocol.ChallengeMessageType:
 		return u.challenge(ctx, msg)
+	case protocol.ChallengeSettleMessageType:
+		return u.challengeSettle(ctx, msg)
+	case protocol.MoveMessageType:
+		return u.move(ctx, msg)
+	case protocol.ResignMessageType:
+		return u.resign(ctx, msg)
 	default:
 		return true
 	}

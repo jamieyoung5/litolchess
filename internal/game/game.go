@@ -7,18 +7,9 @@ import (
 
 	"github.com/jamieyoung5/stgui"
 	"github.com/jamieyoung5/stgui/events"
-)
 
-var startingPosition = [size]string{
-	"rnbqkbnr",
-	"pppppppp",
-	"........",
-	"........",
-	"........",
-	"........",
-	"PPPPPPPP",
-	"RNBQKBNR",
-}
+	"github.com/jamieyoung5/littolchess/internal/chess"
+)
 
 // tick is a second going by. The clocks run off it.
 type tick struct {
@@ -33,9 +24,9 @@ type Game struct {
 
 func New(limit time.Duration) *Game {
 	return NewGame(
-		NewBoard(startingPosition, NewClock(limit)),
-		NewHuman(White),
-		NewHuman(Black),
+		NewBoard(chess.Start, NewClock(limit)),
+		NewHuman(chess.White),
+		NewHuman(chess.Black),
 	)
 }
 
@@ -43,7 +34,7 @@ func NewGame(board *Board, white, black Player) *Game {
 	g := &Game{board: board, white: white, black: black}
 
 	board.onMove = g.playEngines
-	board.automatic = func(side Side) bool {
+	board.automatic = func(side chess.Side) bool {
 		_, ok := g.player(side).(Engine)
 		return ok
 	}
@@ -53,8 +44,8 @@ func NewGame(board *Board, white, black Player) *Game {
 	return g
 }
 
-func (g *Game) player(side Side) Player {
-	if side == White {
+func (g *Game) player(side chess.Side) Player {
+	if side == chess.White {
 		return g.white
 	}
 	return g.black

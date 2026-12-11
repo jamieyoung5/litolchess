@@ -7,6 +7,8 @@ import (
 
 	"github.com/jamieyoung5/stgui"
 	"github.com/jamieyoung5/stgui/widgets"
+
+	"github.com/jamieyoung5/littolchess/internal/chess"
 )
 
 // timeControls are the games on offer, in menu order. A zero limit is untimed.
@@ -109,12 +111,12 @@ func localMenu(start func(limit time.Duration) stgui.Action) *stgui.Screen {
 }
 
 // promotionMenu asks what a pawn on the far rank becomes.
-func promotionMenu(side Side, choose func(piece byte) stgui.Action) *stgui.Screen {
+func promotionMenu(side chess.Side, choose func(piece byte) stgui.Action) *stgui.Screen {
 	kinds := []byte{'Q', 'R', 'B', 'N'}
 
 	row := make([]any, len(kinds))
 	for i, k := range kinds {
-		row[i] = widgets.NewActionButton(glyph(pieceOf(side, k)), func() stgui.Action {
+		row[i] = widgets.NewActionButton(glyph(chess.PieceOf(side, k)), func() stgui.Action {
 			return choose(k)
 		})
 	}

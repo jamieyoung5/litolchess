@@ -8,10 +8,12 @@ import (
 
 	"github.com/jamieyoung5/stgui"
 	"github.com/jamieyoung5/stgui/widgets"
+
+	"github.com/jamieyoung5/littolchess/internal/chess"
 )
 
 const (
-	size = 8
+	size = chess.Size
 
 	// The cursor starts on e2.
 	startRow, startCol = size - 2, 4
@@ -20,9 +22,6 @@ const (
 
 	// A middle dot is Latin-1, so it draws anywhere the pieces do.
 	dot = "\u00b7"
-
-	// fiftyMoves is the rule in halfmoves: fifty each.
-	fiftyMoves = 100
 )
 
 // squareSizes are the shapes a square can be drawn at, smallest first: columns
@@ -31,10 +30,6 @@ const (
 // roughly twice the height because a terminal cell is about twice as tall as
 // it is wide.
 var squareSizes = [][2]int{{3, 1}, {5, 2}, {7, 3}, {9, 4}}
-
-// castleSquares are the king and rook homes, the only squares whose history
-// changes what a position allows.
-var castleSquares = [][2]int{{7, 4}, {7, 0}, {7, 7}, {0, 4}, {0, 0}, {0, 7}}
 
 // Dark squares invert whatever the terminal already draws with, so the board
 // suits any colour scheme and needs no palette of its own.
@@ -55,43 +50,26 @@ var glyphs = map[byte]rune{
 
 type Board struct {
 	grid   *stgui.Grid
-	pieces [size][size]byte
+	pos    chess.Position
 	status *widgets.Label
 
-	turn  Side
 	clock *Clock
 
 	// over is set once the game is decided. winner only means anything then,
 	// and not when drawn is set.
 	over   bool
 	drawn  bool
-	winner Side
-
-	// passantRow and passantCol are the square a pawn just stepped over, off
-	// the board when there isn't one.
-	passantRow, passantCol int
-
-	// moved records squares whose piece has been disturbed, which is all
-	// castling needs to know.
-	moved [size][size]bool
-
-	// halfmoves since the last pawn move or capture, for the fifty-move rule.
-	halfmoves int
-
-	// seen counts how often each position has come up, and repeats is the
-	// count for the one on the board now.
-	seen    map[string]int
-	repeats int
+	winner chess.Side
 
 	// offer is the side with a draw on the table, zero when there isn't one.
-	offer Side
+	offer chess.Side
 
 	// history is the positions a move can be taken back to.
 	history []snapshot
 
 	// automatic reports whether a side plays itself, so undo knows to step
 	// back past its reply. Nil means both sides are played by hand.
-	automatic func(Side) bool
+	automatic func(chess.Side) bool
 
 	// action is the last thing that happened, kept so a clock tick can redraw
 	// the status without losing it.
@@ -100,7 +78,7 @@ type Board struct {
 	// holding is zero when nothing is picked up; legal is where it can go.
 	holding          byte
 	fromRow, fromCol int
-	legal            []Move
+	legal            []chess.Move
 
 	curRow, curCol int
 
@@ -109,6 +87,9 @@ type Board struct {
 
 	// onMove runs after a completed move, so the game can let an engine answer.
 	onMove func()
+
+	// online is set when the game is played on a server.
+	online *online
 }
 
 func NewBoard(startingPos [size]string, clock *Clock) *Board {
@@ -121,27 +102,13 @@ func NewBoard(startingPos [size]string, clock *Clock) *Board {
 	}
 
 	b := &Board{
-		grid:       stgui.NewEmptyGrid(size, size, style),
-		status:     widgets.NewLabel(""),
-		turn:       White,
-		clock:      clock,
-		passantRow: -1,
-		passantCol: -1,
-		seen:       map[string]int{},
-		curRow:     startRow,
-		curCol:     startCol,
+		grid:   stgui.NewEmptyGrid(size, size, style),
+		pos:    chess.NewPosition(startingPos),
+		status: widgets.NewLabel(""),
+		clock:  clock,
+		curRow: startRow,
+		curCol: startCol,
 	}
-
-	for row, rank := range startingPos {
-		for col := range rank {
-			if rank[col] != '.' {
-				b.pieces[row][col] = rank[col]
-			}
-		}
-	}
-
-	b.seen[b.key()] = 1
-	b.repeats = 1
 
 	b.setStatus("enter: pick up   u: undo   d: draw\nr: resign   +/-: size   q: quit")
 	b.draw()
@@ -162,7 +129,7 @@ func (b *Board) Screen() *stgui.Screen {
 
 func (b *Board) draw() {
 	b.grid.Each(func(row, col int, cell *stgui.Cell) {
-		piece := b.pieces[row][col]
+		piece := b.pos.Piece(row, col)
 
 		// A piece in hand is off the board until it's put down, which marks
 		// where it came from without a second style.
@@ -189,11 +156,29 @@ func (b *Board) onKey(cursor *stgui.Cursor, input stgui.Input) stgui.Action {
 		case 'q':
 			return stgui.Quit()
 		case 'u':
+			if b.online != nil {
+				b.setStatus("no takebacks online")
+				break
+			}
 			b.Undo()
 		case 'd':
+			if b.online != nil {
+				b.setStatus("no draw offers online")
+				break
+			}
 			b.proposeDraw()
 		case 'r':
+			if b.online != nil {
+				if !b.over {
+					b.online.resign()
+				}
+				break
+			}
 			b.resign()
+		case 'b':
+			if b.online != nil {
+				return stgui.Close()
+			}
 		case '+', '=':
 			b.Resize(1)
 		case '-', '_':
@@ -215,16 +200,19 @@ func (b *Board) onKey(cursor *stgui.Cursor, input stgui.Input) stgui.Action {
 	row, col := cursor.Row, cursor.Col
 
 	switch {
+	case !b.ourTurn():
+		b.setStatus("waiting for your opponent")
+
 	case b.holding == 0:
-		piece := b.pieces[row][col]
+		piece := b.pos.Piece(row, col)
 
 		switch {
 		case piece == 0:
 			b.setStatus(fmt.Sprintf("%s is empty", square(row, col)))
-		case sideOf(piece) != b.turn:
-			b.setStatus(fmt.Sprintf("%s is %s's", square(row, col), sideOf(piece)))
+		case chess.SideOf(piece) != b.pos.Turn():
+			b.setStatus(fmt.Sprintf("%s is %s's", square(row, col), chess.SideOf(piece)))
 		default:
-			legal := b.Moves(row, col)
+			legal := b.pos.Moves(row, col)
 			if len(legal) == 0 {
 				b.setStatus(fmt.Sprintf("%s on %s has nowhere to go", glyph(piece), square(row, col)))
 				break
@@ -247,11 +235,11 @@ func (b *Board) onKey(cursor *stgui.Cursor, input stgui.Input) stgui.Action {
 			break
 		}
 
-		m := move(b.fromRow, b.fromCol, row, col)
+		m := chess.Move{FromRow: b.fromRow, FromCol: b.fromCol, ToRow: row, ToCol: col}
 
 		// A pawn reaching the far rank gets a say in what it becomes.
-		if promotes(b.holding, row) {
-			return stgui.Push(promotionMenu(sideOf(b.holding), func(piece byte) stgui.Action {
+		if chess.Promotes(b.holding, row) {
+			return stgui.Push(promotionMenu(chess.SideOf(b.holding), func(piece byte) stgui.Action {
 				m.Promote = piece
 				b.play(m)
 
@@ -266,9 +254,15 @@ func (b *Board) onKey(cursor *stgui.Cursor, input stgui.Input) stgui.Action {
 }
 
 // play makes a move and lets the game answer it.
-func (b *Board) play(m Move) {
+func (b *Board) play(m chess.Move) {
 	b.holding = 0
 	b.legal = nil
+
+	if b.online != nil {
+		b.online.move(m)
+		b.setStatus("waiting for the server")
+		return
+	}
 
 	b.Apply(m)
 
@@ -278,67 +272,29 @@ func (b *Board) play(m Move) {
 }
 
 // Turn is the side to move.
-func (b *Board) Turn() Side {
-	return b.turn
+func (b *Board) Turn() chess.Side {
+	return b.pos.Turn()
 }
 
 // Piece is what stands on a square, or zero if nothing does. Squares off the
 // board are empty, so an engine can look at a neighbour without checking first.
 func (b *Board) Piece(row, col int) byte {
-	if row < 0 || row >= size || col < 0 || col >= size {
-		return 0
-	}
-
-	return b.pieces[row][col]
+	return b.pos.Piece(row, col)
 }
 
 // Apply moves a piece and passes the turn. It asks no questions: whether the
 // move is legal is not the board's business.
-func (b *Board) Apply(m Move) {
-	piece := b.pieces[m.FromRow][m.FromCol]
-	taken := b.pieces[m.ToRow][m.ToCol]
-
-	// Taken in passing, so the square moved to was empty and the pawn that
-	// goes is the one alongside.
-	if kind(piece) == 'P' && m.ToRow == b.passantRow && m.ToCol == b.passantCol && m.FromCol != m.ToCol {
-		taken = b.pieces[m.FromRow][m.ToCol]
-	}
-
-	castled := kind(piece) == 'K' && abs(m.ToCol-m.FromCol) == 2
-
-	var promoted byte
-	if promotes(piece, m.ToRow) {
-		promoted = pieceOf(sideOf(piece), promotionOf(m))
-	}
-
+func (b *Board) Apply(m chess.Move) {
 	b.save()
 
-	b.moved[m.FromRow][m.FromCol] = true
-	b.moved[m.ToRow][m.ToCol] = true
-
-	b.passantRow, b.passantCol = applyTo(&b.pieces, m, b.passantRow, b.passantCol)
-
-	b.turn = b.turn.Other()
-
-	// A pawn move or a capture can never be undone, so both reset the count
-	// and make every earlier position unreachable.
-	if kind(piece) == 'P' || taken != 0 {
-		b.halfmoves = 0
-		clear(b.seen)
-	} else {
-		b.halfmoves++
-	}
-
-	key := b.key()
-	b.seen[key]++
-	b.repeats = b.seen[key]
+	played := b.pos.Apply(m)
 
 	// Moving is how the side that was asked turns a draw down.
-	if b.offer == b.turn {
+	if b.offer == b.pos.Turn() {
 		b.offer = 0
 	}
 
-	text := moveText(piece, taken, m, castled, promoted)
+	text := moveText(played, m)
 	b.describe(text)
 	b.setStatus(text)
 	b.finish()
@@ -346,8 +302,10 @@ func (b *Board) Apply(m Move) {
 }
 
 // moveText is what just happened, as a line for the status.
-func moveText(piece, taken byte, m Move, castled bool, promoted byte) string {
-	if castled {
+func moveText(p chess.Played, m chess.Move) string {
+	piece, taken, promoted := p.Piece, p.Taken, p.Promoted
+
+	if p.Castled {
 		side := "kingside"
 		if m.ToCol < m.FromCol {
 			side = "queenside"
@@ -370,28 +328,11 @@ func moveText(piece, taken byte, m Move, castled bool, promoted byte) string {
 	return fmt.Sprintf("%s to %s", glyph(piece), to)
 }
 
-// finish ends the game when the side to move has nothing legal left: mate if
-// its king is attacked, stalemate if not.
+// finish ends the game if the position says it's over.
 func (b *Board) finish() {
-	switch {
-	case !b.hasMoves(b.turn):
-		if b.inCheck(b.turn) {
-			b.winner = b.turn.Other()
-			b.conclude("checkmate")
-
-			return
-		}
-
-		b.conclude("stalemate")
-
-	case insufficient(&b.pieces):
-		b.conclude("dead position")
-
-	case b.repeats >= 3:
-		b.conclude("threefold repetition")
-
-	case b.halfmoves >= fiftyMoves:
-		b.conclude("fifty-move rule")
+	if reason, winner := b.pos.Outcome(); reason != "" {
+		b.winner = winner
+		b.conclude(reason)
 	}
 }
 
@@ -416,36 +357,6 @@ func (b *Board) end(outcome string) {
 	b.conclude(outcome)
 }
 
-// key identifies a position for the repetition count: the pieces, who is to
-// move, what may still castle and any square open to capture in passing.
-func (b *Board) key() string {
-	var sb strings.Builder
-	sb.Grow(size*size + len(castleSquares) + 2)
-
-	for row := range size {
-		for col := range size {
-			piece := b.pieces[row][col]
-			if piece == 0 {
-				piece = '.'
-			}
-
-			sb.WriteByte(piece)
-		}
-	}
-
-	sb.WriteByte(byte(b.turn))
-
-	for _, s := range castleSquares {
-		if b.moved[s[0]][s[1]] {
-			sb.WriteByte('-')
-		} else {
-			sb.WriteByte('+')
-		}
-	}
-
-	return sb.String() + strconv.Itoa(b.passantCol)
-}
-
 // Tick takes d off the clock of the side to move, and ends the game if that
 // runs them out.
 func (b *Board) Tick(d time.Duration) {
@@ -453,10 +364,11 @@ func (b *Board) Tick(d time.Duration) {
 		return
 	}
 
-	if !b.clock.Tick(b.turn, d) {
+	turn := b.pos.Turn()
+	if !b.clock.Tick(turn, d) {
 		b.over = true
-		b.winner = b.turn.Other()
-		b.setStatus(b.turn.String() + " ran out of time")
+		b.winner = turn.Other()
+		b.setStatus(turn.String() + " ran out of time")
 
 		return
 	}
@@ -476,7 +388,7 @@ func (b *Board) refresh() {
 	lines := make([]string, 0, 3)
 
 	if b.clock.On() {
-		lines = append(lines, b.sideClock(White)+"   "+b.sideClock(Black))
+		lines = append(lines, b.sideClock(chess.White)+"   "+b.sideClock(chess.Black))
 	}
 
 	lines = append(lines, b.action)
@@ -486,20 +398,20 @@ func (b *Board) refresh() {
 		lines = append(lines, "draw")
 	case b.over:
 		lines = append(lines, b.winner.String()+" wins")
-	case b.inCheck(b.turn):
-		lines = append(lines, b.turn.String()+" to move, in check")
+	case b.pos.InCheck(b.pos.Turn()):
+		lines = append(lines, b.pos.Turn().String()+" to move, in check")
 	default:
-		lines = append(lines, b.turn.String()+" to move")
+		lines = append(lines, b.pos.Turn().String()+" to move")
 	}
 
 	b.status.Text = strings.Join(lines, "\n")
 }
 
 // sideClock is one side's time, bracketed like the cursor when it is running.
-func (b *Board) sideClock(side Side) string {
+func (b *Board) sideClock(side chess.Side) string {
 	text := glyph(king(side)) + " " + clockText(b.clock.Left(side))
 
-	if !b.over && b.turn == side {
+	if !b.over && b.pos.Turn() == side {
 		return "[" + text + "]"
 	}
 
@@ -507,8 +419,8 @@ func (b *Board) sideClock(side Side) string {
 }
 
 // king is the piece that labels a side's clock.
-func king(side Side) byte {
-	if side == White {
+func king(side chess.Side) byte {
+	if side == chess.White {
 		return 'K'
 	}
 
@@ -640,6 +552,17 @@ func squareText(piece byte, target, cursor bool, w, h int) string {
 	lines[(h-1)/2] = line
 
 	return strings.Join(lines, "\n")
+}
+
+// canReach reports whether one of moves ends on a square.
+func canReach(moves []chess.Move, row, col int) bool {
+	for _, m := range moves {
+		if m.ToRow == row && m.ToCol == col {
+			return true
+		}
+	}
+
+	return false
 }
 
 // glyph is the piece as it's drawn, for the status line.

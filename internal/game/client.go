@@ -46,8 +46,8 @@ func join(addr, name string, send func(events.Event)) (stgui.Action, error) {
 		return stgui.Stay(), err
 	}
 
-	l := newLobby(c, id, name)
-	go l.listen(send)
+	l := newLobby(c, id, name, send)
+	go l.listen()
 
 	return stgui.Push(l.screen), nil
 }
