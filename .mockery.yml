@@ -1,0 +1,10 @@
+all: false
+dir: internal/mocks
+pkgname: mocks
+structname: "{{.Mock}}{{.InterfaceName}}"
+filename: "{{.InterfaceName | snakecase}}.go"
+template: testify
+packages:
+  github.com/jamieyoung5/littolchess/internal/protocol:
+    interfaces:
+      Conn: {}

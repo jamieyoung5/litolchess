@@ -9,8 +9,6 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 	"github.com/jamieyoung5/stgui"
 	"github.com/jamieyoung5/stgui/events"
 	"github.com/jamieyoung5/stgui/widgets"
@@ -19,17 +17,15 @@ import (
 	"github.com/jamieyoung5/littolchess/internal/protocol"
 )
 
-const (
-	writeTimeout = time.Second
+const writeTimeout = time.Second
 
-	// statusFor is how long a status message stays up.
-	statusFor = 5 * time.Second
-)
+// statusFor is how long a status message stays up.
+var statusFor = 5 * time.Second
 
 // lobby is where you wait once connected, and challenge the others online.
 // Everything but listen runs on the event loop.
 type lobby struct {
-	conn *websocket.Conn
+	conn protocol.Conn
 	id   uuid.UUID
 
 	// online is everyone but us.
@@ -55,7 +51,7 @@ type lobby struct {
 	send func(events.Event)
 }
 
-func newLobby(c *websocket.Conn, id uuid.UUID, name string, send func(events.Event)) *lobby {
+func newLobby(c protocol.Conn, id uuid.UUID, name string, send func(events.Event)) *lobby {
 	l := &lobby{
 		conn:     c,
 		id:       id,
@@ -191,7 +187,7 @@ func (l *lobby) request(t protocol.MessageType, v any) {
 	defer cancel()
 
 	msg := protocol.Envelope{Type: t, ID: l.lastID, Payload: payload}
-	if err := wsjson.Write(ctx, l.conn, msg); err != nil {
+	if err := protocol.Write(ctx, l.conn, msg); err != nil {
 		l.say("couldn't send")
 	}
 }
@@ -284,7 +280,7 @@ func (l *lobby) listen() {
 
 	for {
 		var msg protocol.Envelope
-		if err := wsjson.Read(context.Background(), l.conn, &msg); err != nil {
+		if err := protocol.Read(context.Background(), l.conn, &msg); err != nil {
 			send(quietly(func() {
 				l.said++
 				l.status.Text = "disconnected"

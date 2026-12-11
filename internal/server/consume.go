@@ -12,7 +12,7 @@ import (
 func (u *User) consume(ctx context.Context) {
 	for {
 		var msg protocol.Envelope
-		if err := read(ctx, u.conn, &msg); err != nil {
+		if err := protocol.Read(ctx, u.conn, &msg); err != nil {
 			// the client hung up without deregistering
 			if websocket.CloseStatus(err) != -1 {
 				u.log.Info("user disconnected")
