@@ -52,7 +52,7 @@ func createCert(certPath, keyPath string) (tls.Certificate, error) {
 	now := time.Now()
 	template := &x509.Certificate{
 		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: "littolchess"},
+		Subject:      pkix.Name{CommonName: "litolchess"},
 		NotBefore:    now,
 		NotAfter:     now.AddDate(100, 0, 0),
 		KeyUsage:     x509.KeyUsageDigitalSignature,

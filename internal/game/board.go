@@ -9,7 +9,7 @@ import (
 	"github.com/jamieyoung5/stgui"
 	"github.com/jamieyoung5/stgui/widgets"
 
-	"github.com/jamieyoung5/littolchess/internal/chess"
+	"github.com/jamieyoung5/litolchess/internal/chess"
 )
 
 const (

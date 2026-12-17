@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamieyoung5/littolchess/internal/chess"
-	"github.com/jamieyoung5/littolchess/internal/protocol"
+	"github.com/jamieyoung5/litolchess/internal/chess"
+	"github.com/jamieyoung5/litolchess/internal/protocol"
 )
 
 // pair is a game between ann, white, and bob, black.

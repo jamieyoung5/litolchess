@@ -13,8 +13,8 @@ import (
 	"github.com/jamieyoung5/stgui/events"
 	"github.com/jamieyoung5/stgui/widgets"
 
-	"github.com/jamieyoung5/littolchess/internal/chess"
-	"github.com/jamieyoung5/littolchess/internal/protocol"
+	"github.com/jamieyoung5/litolchess/internal/chess"
+	"github.com/jamieyoung5/litolchess/internal/protocol"
 )
 
 const writeTimeout = time.Second
@@ -65,7 +65,7 @@ func newLobby(c protocol.Conn, id uuid.UUID, name string, send func(events.Event
 
 	options := widgets.NewContainer(l.players).OnKey(quit)
 	l.screen = stgui.NewScreen(options.Focus(0, 0),
-		stgui.Row(widgets.NewLabel("littolchess")),
+		stgui.Row(widgets.NewLabel("litolchess")),
 		stgui.Row(widgets.NewLabel("connected as "+name)),
 		stgui.Row(widgets.NewLabel("online:")),
 		stgui.Row(options),

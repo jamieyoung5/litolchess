@@ -11,12 +11,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamieyoung5/littolchess/internal/protocol"
+	"github.com/jamieyoung5/litolchess/internal/protocol"
 )
 
 // certPaths are where a test keeps its certificate and key.
 func certPaths(t *testing.T) (string, string) {
-	dir := filepath.Join(t.TempDir(), "littolchess-server")
+	dir := filepath.Join(t.TempDir(), "litolchess-server")
 	return filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
 }
 
@@ -27,7 +27,7 @@ func TestLoadCertCreates(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, cert.Leaf)
 
-	assert.Equal(t, "littolchess", cert.Leaf.Subject.CommonName)
+	assert.Equal(t, "litolchess", cert.Leaf.Subject.CommonName)
 	assert.True(t, cert.Leaf.NotAfter.After(cert.Leaf.NotBefore.AddDate(99, 0, 0)))
 
 	for path, want := range map[string]os.FileMode{keyPath: 0o600, certPath: 0o644, filepath.Dir(keyPath): 0o700} {

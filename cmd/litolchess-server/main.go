@@ -13,14 +13,14 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/jamieyoung5/littolchess/internal/protocol"
-	"github.com/jamieyoung5/littolchess/internal/server"
+	"github.com/jamieyoung5/litolchess/internal/protocol"
+	"github.com/jamieyoung5/litolchess/internal/server"
 )
 
 func main() {
 	// Without a config dir the defaults fall back to the working directory.
 	dir, _ := os.UserConfigDir()
-	dir = filepath.Join(dir, "littolchess-server")
+	dir = filepath.Join(dir, "litolchess-server")
 
 	addr := flag.String("addr", ":8080", "address to listen on")
 	certPath := flag.String("cert", filepath.Join(dir, "cert.pem"), "TLS certificate, created with -key if neither exists")

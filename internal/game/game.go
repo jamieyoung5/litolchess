@@ -8,7 +8,7 @@ import (
 	"github.com/jamieyoung5/stgui"
 	"github.com/jamieyoung5/stgui/events"
 
-	"github.com/jamieyoung5/littolchess/internal/chess"
+	"github.com/jamieyoung5/litolchess/internal/chess"
 )
 
 // tick is a second going by. The clocks run off it.

@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/jamieyoung5/littolchess/internal/chess"
+	"github.com/jamieyoung5/litolchess/internal/chess"
 )
 
 func TestHuman(t *testing.T) {

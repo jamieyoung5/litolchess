@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jamieyoung5/littolchess/internal/chess"
+	"github.com/jamieyoung5/litolchess/internal/chess"
 )
 
 // Clock is the time each side has left. A zero limit means an untimed game and

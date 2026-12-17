@@ -1,4 +1,4 @@
-module github.com/jamieyoung5/littolchess
+module github.com/jamieyoung5/litolchess
 
 go 1.27.4
 

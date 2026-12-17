@@ -8,7 +8,7 @@ import (
 	"github.com/coder/websocket"
 	"go.uber.org/zap"
 
-	"github.com/jamieyoung5/littolchess/internal/protocol"
+	"github.com/jamieyoung5/litolchess/internal/protocol"
 )
 
 func Route(log *zap.Logger) *http.ServeMux {

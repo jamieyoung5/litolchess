@@ -6,7 +6,7 @@ import (
 	"github.com/jamieyoung5/stgui"
 	"github.com/jamieyoung5/stgui/widgets"
 
-	"github.com/jamieyoung5/littolchess/internal/chess"
+	"github.com/jamieyoung5/litolchess/internal/chess"
 )
 
 const onlineHelp = "enter: pick up   d: draw   u: takeback   r: resign\nn/p: other games   b: lobby   +/-: size   q: quit"

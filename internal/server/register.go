@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jamieyoung5/littolchess/internal/protocol"
+	"github.com/jamieyoung5/litolchess/internal/protocol"
 )
 
 const registrationTimeout = 5 * time.Second

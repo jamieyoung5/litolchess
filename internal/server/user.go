@@ -11,7 +11,7 @@ import (
 	"github.com/jamieyoung5/gostrc/cache"
 	"go.uber.org/zap"
 
-	"github.com/jamieyoung5/littolchess/internal/protocol"
+	"github.com/jamieyoung5/litolchess/internal/protocol"
 )
 
 const sendTimeout = 5 * time.Second

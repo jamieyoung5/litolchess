@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamieyoung5/littolchess/internal/mocks"
+	"github.com/jamieyoung5/litolchess/internal/mocks"
 )
 
 func TestPublisherWritesInOrder(t *testing.T) {

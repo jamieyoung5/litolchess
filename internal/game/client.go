@@ -25,7 +25,7 @@ import (
 	"github.com/jamieyoung5/stgui"
 	"github.com/jamieyoung5/stgui/events"
 
-	"github.com/jamieyoung5/littolchess/internal/protocol"
+	"github.com/jamieyoung5/litolchess/internal/protocol"
 )
 
 // version is sent when registering. The server allows up to 6 characters.
@@ -278,7 +278,7 @@ func identity() (tls.Certificate, error) {
 
 	template := &x509.Certificate{
 		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "littolchess"},
+		Subject:      pkix.Name{CommonName: "litolchess"},
 		NotBefore:    time.Now(),
 		NotAfter:     time.Now().AddDate(100, 0, 0),
 		KeyUsage:     x509.KeyUsageDigitalSignature,

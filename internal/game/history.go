@@ -3,7 +3,7 @@ package game
 import (
 	"time"
 
-	"github.com/jamieyoung5/littolchess/internal/chess"
+	"github.com/jamieyoung5/litolchess/internal/chess"
 )
 
 // snapshot is everything a move changes. Taking a copy is a lot simpler than
