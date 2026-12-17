@@ -1,10 +1,12 @@
 module github.com/jamieyoung5/litolchess
 
-go 1.27.4
+go 1.27.0
+
+toolchain go1.27.4
 
 require (
 	github.com/coder/websocket v1.8.15
-	github.com/jamieyoung5/gostrc v1.3.3-0.20261213232331-0cf48ff6b8cf
+	github.com/jamieyoung5/gostrc v1.3.3
 	github.com/jamieyoung5/stgui v1.1.10
 	github.com/stretchr/testify v1.11.1
 	go.uber.org/zap v1.28.0
