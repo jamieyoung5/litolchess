@@ -29,14 +29,18 @@ type User struct {
 	conn   protocol.Conn
 	queue  chan<- any
 	log    *zap.Logger
+
+	// done is closed once the user's connection has been cleaned up.
+	done chan struct{}
 }
 
-func newUser(c protocol.Conn, queue chan<- any, log *zap.Logger) *User {
+func newUser(c protocol.Conn, queue chan<- any, log *zap.Logger, id uuid.UUID) *User {
 	return &User{
-		Info:  protocol.UserInfo{ID: uuid.New()},
+		Info:  protocol.UserInfo{ID: id},
 		conn:  c,
 		queue: queue,
 		log:   log,
+		done:  make(chan struct{}),
 	}
 }
 
