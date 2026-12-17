@@ -17,9 +17,10 @@ import (
 
 func TestNewUser(t *testing.T) {
 	queue := make(chan any)
-	u := newUser(nil, queue, zap.NewNop())
+	id := uuid.New()
+	u := newUser(nil, queue, zap.NewNop(), id)
 
-	assert.NotEqual(t, uuid.Nil(), u.Info.ID)
+	assert.Equal(t, id, u.Info.ID)
 	assert.Equal(t, (chan<- any)(queue), u.queue)
 }
 
@@ -32,7 +33,7 @@ func TestSend(t *testing.T) {
 }
 
 func TestSendGivesUp(t *testing.T) {
-	u := newUser(nil, make(chan any), zap.NewNop())
+	u := newUser(nil, make(chan any), zap.NewNop(), uuid.New())
 
 	assert.ErrorIs(t, u.send(cancelled(), "hi"), context.Canceled)
 }
@@ -48,7 +49,7 @@ func TestReply(t *testing.T) {
 func TestReplyClosesWhenStuck(t *testing.T) {
 	conn := mocks.NewMockConn(t)
 	conn.EXPECT().Close(protocol.StatusResponseTimeout, "context canceled").Return(nil)
-	u := newUser(conn, make(chan any), zap.NewNop())
+	u := newUser(conn, make(chan any), zap.NewNop(), uuid.New())
 
 	assert.True(t, u.reply(cancelled(), protocol.DrawMessageType, 4, protocol.Draw{}))
 }
@@ -56,7 +57,7 @@ func TestReplyClosesWhenStuck(t *testing.T) {
 func TestReplyClosesWhenUnmarshalable(t *testing.T) {
 	conn := mocks.NewMockConn(t)
 	conn.EXPECT().Close(protocol.StatusResponseTimeout, mock.Anything).Return(nil)
-	u := newUser(conn, make(chan any, 1), zap.NewNop())
+	u := newUser(conn, make(chan any, 1), zap.NewNop(), uuid.New())
 
 	assert.True(t, u.reply(context.Background(), protocol.DrawMessageType, 4, make(chan int)))
 }

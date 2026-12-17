@@ -114,7 +114,9 @@ func isolate(t *testing.T) string {
 func tlsServer(t *testing.T) (string, string) {
 	t.Helper()
 
-	srv := httptest.NewTLSServer(server.Route(zap.NewNop()))
+	srv := httptest.NewUnstartedServer(server.Route(zap.NewNop()))
+	srv.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert}
+	srv.StartTLS()
 	t.Cleanup(srv.Close)
 
 	return strings.TrimPrefix(srv.URL, "https://"), protocol.Fingerprint(srv.Certificate())
@@ -305,7 +307,7 @@ func TestJoinServerAsRun(t *testing.T) {
 	// websocket can't upgrade over.
 	srv := &http.Server{
 		Handler:   server.Route(zap.NewNop()),
-		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13},
+		TLSConfig: server.TLSConfig(cert),
 	}
 	go srv.ServeTLS(ln, "", "")
 	defer srv.Close()
@@ -434,7 +436,9 @@ func TestIdentityCannotCreate(t *testing.T) {
 	isolate(t)
 	path, err := identityPath()
 	require.NoError(t, err)
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o500))
+	// MkdirAll gives every new directory the mode, so lock only the last.
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.Chmod(filepath.Dir(path), 0o500))
 
 	_, err = identity()
 

@@ -21,6 +21,12 @@ func Route(log *zap.Logger) *http.ServeMux {
 // handleConn runs one client connection from accept to close.
 func handleConn(log *zap.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
+			http.Error(w, "client certificate required", http.StatusUnauthorized)
+			return
+		}
+		id := protocol.UserID(r.TLS.PeerCertificates[0])
+
 		c, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
@@ -28,12 +34,24 @@ func handleConn(log *zap.Logger) http.HandlerFunc {
 		defer c.CloseNow()
 
 		ctx := r.Context()
-		user := newUser(c, startPublisher(ctx, c), log)
+
+		// New connections from the same client supersede existing connections.
+		if old, ok := store.Get(id); ok {
+			_ = old.conn.Close(protocol.StatusNewUserConnection, "signed in from somewhere else")
+			select {
+			case <-old.done:
+			case <-ctx.Done():
+				return
+			}
+		}
+
+		user := newUser(c, startPublisher(ctx, c), log, id)
 		defer func() {
-			store.Remove(user.Info.ID)
+			store.RemoveIf(user.Info.ID, func(u *User) bool { return u == user })
 			dropChallenges(user.Info.ID)
 			dropGames(user.Info.ID)
 			broadcastUsers()
+			close(user.done)
 		}()
 
 		if err := register(ctx, user); err != nil {

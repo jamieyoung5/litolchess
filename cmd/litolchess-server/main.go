@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"flag"
 	"net"
@@ -47,10 +46,7 @@ func main() {
 	srv := &http.Server{
 		Handler:           server.Route(log),
 		ReadHeaderTimeout: 5 * time.Second,
-		TLSConfig: &tls.Config{
-			Certificates: []tls.Certificate{cert},
-			MinVersion:   tls.VersionTLS13,
-		},
+		TLSConfig:         server.TLSConfig(cert),
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)

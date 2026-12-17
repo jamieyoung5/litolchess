@@ -42,7 +42,7 @@ func newTester(t *testing.T, name string) *tester {
 
 	queue := make(chan any, 32)
 	conn := mocks.NewMockConn(t)
-	u := newUser(conn, queue, zap.NewNop())
+	u := newUser(conn, queue, zap.NewNop(), uuid.New())
 	u.Info.Name = name
 	store.Set(u.Info.ID, u)
 

@@ -49,6 +49,7 @@ const (
 	StatusInvalidRegistration websocket.StatusCode = 4002
 	StatusResponseTimeout     websocket.StatusCode = 4003
 	StatusInvalidMessage      websocket.StatusCode = 4004
+	StatusNewUserConnection   websocket.StatusCode = 4005
 )
 
 // Envelope wraps every message. What Payload holds depends on Type.

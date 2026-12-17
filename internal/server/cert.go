@@ -104,3 +104,13 @@ func create(path string, data []byte, perm os.FileMode) error {
 
 	return nil
 }
+
+// TLSConfig is how the server runs TLS. Every client must present a
+// certificate, since its key is who the player is.
+func TLSConfig(cert tls.Certificate) *tls.Config {
+	return &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		MinVersion:   tls.VersionTLS13,
+		ClientAuth:   tls.RequireAnyClientCert,
+	}
+}

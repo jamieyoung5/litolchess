@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"uuid"
 
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
@@ -46,7 +47,7 @@ func registering(t *testing.T, body string) (*User, chan any) {
 	conn.EXPECT().Reader(mock.Anything).Return(websocket.MessageText, strings.NewReader(body), nil)
 
 	queue := make(chan any, 1)
-	return newUser(conn, queue, zap.NewNop()), queue
+	return newUser(conn, queue, zap.NewNop(), uuid.New()), queue
 }
 
 func TestRegister(t *testing.T) {
@@ -89,7 +90,7 @@ func TestRegisterReadFails(t *testing.T) {
 	reset(t)
 	conn := mocks.NewMockConn(t)
 	conn.EXPECT().Reader(mock.Anything).Return(0, nil, errors.New("gone"))
-	u := newUser(conn, make(chan any, 1), zap.NewNop())
+	u := newUser(conn, make(chan any, 1), zap.NewNop(), uuid.New())
 
 	assert.EqualError(t, register(context.Background(), u), "malformed message")
 }

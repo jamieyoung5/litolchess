@@ -2,12 +2,18 @@ package server
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/coder/websocket"
@@ -25,11 +31,13 @@ func serve(t *testing.T) *httptest.Server {
 
 	var wg sync.WaitGroup
 	route := Route(zap.NewNop())
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		wg.Add(1)
 		defer wg.Done()
 		route.ServeHTTP(w, r)
 	}))
+	srv.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert}
+	srv.StartTLS()
 	t.Cleanup(func() {
 		srv.Close()
 		wg.Wait()
@@ -38,12 +46,55 @@ func serve(t *testing.T) *httptest.Server {
 	return srv
 }
 
+// identity is a self-signed certificate for a new key, standing in for a
+// client's id_ed25519.
+func identity(t *testing.T) tls.Certificate {
+	t.Helper()
+
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		NotBefore:    time.Now(),
+		NotAfter:     time.Now().Add(time.Hour),
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	require.NoError(t, err)
+
+	leaf, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}
+}
+
+// dialAs connects to the server presenting cert, or no certificate if it's nil.
+func dialAs(t *testing.T, srv *httptest.Server, cert *tls.Certificate) (*websocket.Conn, error) {
+	t.Helper()
+
+	transport := srv.Client().Transport.(*http.Transport).Clone()
+	if cert != nil {
+		transport.TLSClientConfig.Certificates = []tls.Certificate{*cert}
+	}
+
+	c, _, err := websocket.Dial(context.Background(), "wss"+strings.TrimPrefix(srv.URL, "https")+"/ws", &websocket.DialOptions{
+		HTTPClient: &http.Client{Transport: transport},
+	})
+	if err == nil {
+		t.Cleanup(func() { c.CloseNow() })
+	}
+
+	return c, err
+}
+
+// dial connects as a new user.
 func dial(t *testing.T, srv *httptest.Server) *websocket.Conn {
 	t.Helper()
 
-	c, _, err := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(srv.URL, "http")+"/ws", nil)
+	cert := identity(t)
+	c, err := dialAs(t, srv, &cert)
 	require.NoError(t, err)
-	t.Cleanup(func() { c.CloseNow() })
 
 	return c
 }
@@ -52,8 +103,26 @@ func join(t *testing.T, srv *httptest.Server, name string) *websocket.Conn {
 	t.Helper()
 
 	c := dial(t, srv)
-	ctx := context.Background()
+	signIn(t, c, name)
 
+	return c
+}
+
+// joinAs is join with a given identity, and returns the ID the server gave.
+func joinAs(t *testing.T, srv *httptest.Server, cert tls.Certificate, name string) (*websocket.Conn, string) {
+	t.Helper()
+
+	c, err := dialAs(t, srv, &cert)
+	require.NoError(t, err)
+
+	return c, signIn(t, c, name)
+}
+
+// signIn registers c as name and returns the ID the server gave.
+func signIn(t *testing.T, c *websocket.Conn, name string) string {
+	t.Helper()
+
+	ctx := context.Background()
 	req := request(t, protocol.RegisterMessageType, 0, protocol.RegisterRequest{Name: name, ClientVersion: "0.1"})
 	require.NoError(t, protocol.Write(ctx, c, req))
 
@@ -61,7 +130,7 @@ func join(t *testing.T, srv *httptest.Server, name string) *websocket.Conn {
 	require.NoError(t, protocol.Read(ctx, c, &resp))
 	require.NotEmpty(t, resp.ID)
 
-	return c
+	return resp.ID
 }
 
 // names reads a users message and returns who's online.
@@ -150,4 +219,48 @@ func idOf(t *testing.T, name string) uuid.UUID {
 	}
 	require.FailNow(t, "no user "+name)
 	return uuid.UUID{}
+}
+
+func TestServerRequiresClientCertificate(t *testing.T) {
+	reset(t)
+	srv := serve(t)
+
+	_, err := dialAs(t, srv, nil)
+
+	assert.Error(t, err)
+}
+
+func TestServerIDComesFromKey(t *testing.T) {
+	reset(t)
+	srv := serve(t)
+	cert := identity(t)
+
+	_, id := joinAs(t, srv, cert, "ann")
+
+	assert.Equal(t, protocol.UserID(cert.Leaf).String(), id)
+}
+
+func TestServerReplacesOlderConnection(t *testing.T) {
+	reset(t)
+	srv := serve(t)
+	cert := identity(t)
+
+	first, id := joinAs(t, srv, cert, "ann")
+	assert.Equal(t, []string{"ann"}, names(t, first))
+
+	second, again := joinAs(t, srv, cert, "ann")
+	assert.Equal(t, id, again)
+
+	_, _, err := first.Read(context.Background())
+	assert.Equal(t, protocol.StatusNewUserConnection, websocket.CloseStatus(err))
+
+	assert.Equal(t, []string{"ann"}, names(t, second))
+	_, ok := store.Get(uuid.MustParse(id))
+	require.True(t, ok, "the old connection's cleanup left the new one alone")
+	assert.Equal(t, 1, store.Len())
+
+	// The new connection still works.
+	require.NoError(t, protocol.Write(context.Background(), second, protocol.Envelope{Type: protocol.DeregisterMessageType}))
+	_, _, err = second.Read(context.Background())
+	assert.Equal(t, websocket.StatusNormalClosure, websocket.CloseStatus(err))
 }
