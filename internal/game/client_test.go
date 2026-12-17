@@ -2,7 +2,13 @@ package game
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"net"
 	"net/http"
@@ -310,4 +316,166 @@ func TestJoinServerAsRun(t *testing.T) {
 	fp, ok := knownHosts.Get(ln.Addr().String())
 	require.True(t, ok)
 	assert.Equal(t, protocol.Fingerprint(cert.Leaf), fp)
+}
+
+// fingerprintOf is the fingerprint of the key in cert.
+func fingerprintOf(t *testing.T, cert tls.Certificate) string {
+	t.Helper()
+
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	require.NoError(t, err)
+
+	return protocol.Fingerprint(leaf)
+}
+
+func TestIdentityCreates(t *testing.T) {
+	isolate(t)
+	path, err := identityPath()
+	require.NoError(t, err)
+
+	cert, err := identity()
+	require.NoError(t, err)
+
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+
+	info, err = os.Stat(filepath.Dir(path))
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o700), info.Mode().Perm())
+
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	require.NoError(t, err)
+	key := cert.PrivateKey.(ed25519.PrivateKey)
+	assert.Equal(t, key.Public(), leaf.PublicKey)
+	assert.Equal(t, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, leaf.ExtKeyUsage)
+	assert.NoError(t, leaf.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature), "self-signed")
+}
+
+func TestIdentityKeepsKey(t *testing.T) {
+	isolate(t)
+
+	first, err := identity()
+	require.NoError(t, err)
+	second, err := identity()
+	require.NoError(t, err)
+
+	assert.Equal(t, first.PrivateKey, second.PrivateKey)
+	assert.Equal(t, fingerprintOf(t, first), fingerprintOf(t, second))
+}
+
+func TestIdentityNewKeyEachUser(t *testing.T) {
+	isolate(t)
+	first, err := identity()
+	require.NoError(t, err)
+
+	isolate(t)
+	second, err := identity()
+	require.NoError(t, err)
+
+	assert.NotEqual(t, fingerprintOf(t, first), fingerprintOf(t, second))
+}
+
+func TestIdentityMalformed(t *testing.T) {
+	for name, data := range map[string][]byte{
+		"not pem":   []byte("nonsense"),
+		"wrong pem": pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("x")}),
+		"bad key":   pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("x")}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			isolate(t)
+			path, err := identityPath()
+			require.NoError(t, err)
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+			require.NoError(t, os.WriteFile(path, data, 0o600))
+
+			_, err = identity()
+
+			assert.EqualError(t, err, "malformed identity in "+path)
+			b, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, data, b, "never replaced")
+		})
+	}
+}
+
+func TestIdentityNotEd25519(t *testing.T) {
+	isolate(t)
+	path, err := identityPath()
+	require.NoError(t, err)
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600))
+
+	_, err = identity()
+
+	assert.EqualError(t, err, "identity in "+path+" is not an ed25519 key")
+}
+
+func TestIdentityUnreadable(t *testing.T) {
+	isolate(t)
+	path, err := identityPath()
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(path, 0o700))
+
+	_, err = identity()
+
+	assert.ErrorContains(t, err, "failed to read identity")
+}
+
+func TestIdentityCannotCreate(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write anywhere")
+	}
+	isolate(t)
+	path, err := identityPath()
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o500))
+
+	_, err = identity()
+
+	assert.ErrorContains(t, err, "failed to create identity")
+}
+
+func TestJoinBadIdentity(t *testing.T) {
+	path := isolate(t)
+	addr, _ := tlsServer(t)
+	id, err := identityPath()
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(id), 0o700))
+	require.NoError(t, os.WriteFile(id, []byte("nonsense"), 0o600))
+
+	action, err := join(addr, "ann", nil)
+
+	assert.EqualError(t, err, "malformed identity in "+id)
+	assert.Equal(t, "Stay", action.String())
+	assert.NoFileExists(t, path, "never dialled")
+}
+
+func TestJoinPresentsIdentity(t *testing.T) {
+	isolate(t)
+	want, err := identity()
+	require.NoError(t, err)
+
+	seen := make(chan string, 1)
+	route := server.Route(zap.NewNop())
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case seen <- protocol.Fingerprint(r.TLS.PeerCertificates[0]):
+		default:
+		}
+		route.ServeHTTP(w, r)
+	}))
+	srv.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert}
+	srv.StartTLS()
+	defer srv.Close()
+
+	_, err = join(strings.TrimPrefix(srv.URL, "https://"), "ann", func(events.Event) {})
+	require.NoError(t, err)
+
+	assert.Equal(t, fingerprintOf(t, want), <-seen)
 }

@@ -3,11 +3,17 @@ package game
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/big"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -49,6 +55,11 @@ func quietly(apply func()) update {
 // join connects to the server at addr and registers as name. Server messages
 // come back through send.
 func join(addr, name string, send func(events.Event)) (stgui.Action, error) {
+	cert, err := identity()
+	if err != nil {
+		return stgui.Stay(), err
+	}
+
 	if err := loadKnownHosts(); err != nil {
 		return stgui.Stay(), err
 	}
@@ -56,7 +67,7 @@ func join(addr, name string, send func(events.Event)) (stgui.Action, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), joinTimeout)
 	defer cancel()
 
-	c, err := dial(ctx, addr)
+	c, err := dial(ctx, addr, cert)
 	if errors.Is(err, errHostChanged) {
 		return stgui.Stay(), fmt.Errorf("%s's key has changed since you last joined", addr)
 	}
@@ -79,13 +90,15 @@ func join(addr, name string, send func(events.Event)) (stgui.Action, error) {
 // errHostChanged is a server showing a different key from the one pinned for it.
 var errHostChanged = errors.New("host key changed")
 
-// dial connects to addr over TLS. The server's key is trusted the first time
-// and pinned, and must match the pin after that.
-func dial(ctx context.Context, addr string) (*websocket.Conn, error) {
+// dial connects to addr over TLS, presenting cert if the server asks. The
+// server's key is trusted the first time and pinned, and must match the pin
+// after that.
+func dial(ctx context.Context, addr string, cert tls.Certificate) (*websocket.Conn, error) {
 	var seen string
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = &tls.Config{
+		Certificates: []tls.Certificate{cert},
 		// The pin stands in for the usual chain checks.
 		InsecureSkipVerify: true,
 		VerifyConnection: func(cs tls.ConnectionState) error {
@@ -158,14 +171,24 @@ func leave(c protocol.Conn) {
 	_ = c.Close(websocket.StatusNormalClosure, "")
 }
 
-// knownHostsPath is where pinned hosts are kept.
-func knownHostsPath() (string, error) {
+// clientConfigPath is where the client keeps its identity and known hosts.
+func clientConfigPath() (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
-		return "", fmt.Errorf("failed to locate known hosts: %v", err)
+		return "", fmt.Errorf("failed to locate config directory: %v", err)
 	}
 
-	return filepath.Join(dir, "littolchess", "known_hosts"), nil
+	return filepath.Join(dir, "litolchess"), nil
+}
+
+// knownHostsPath is where pinned hosts are kept.
+func knownHostsPath() (string, error) {
+	configPath, err := clientConfigPath()
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.Join(configPath, "known_hosts"), nil
 }
 
 func loadKnownHosts() error {
@@ -232,4 +255,108 @@ func storeKnownHost(host, fp string) error {
 	knownHosts.Set(host, fp)
 
 	return nil
+}
+
+// identityPath is where the client's private key is kept.
+func identityPath() (string, error) {
+	configPath, err := clientConfigPath()
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.Join(configPath, "id_ed25519"), nil
+}
+
+// identity returns a certificate for the client's key, creating the key the
+// first time. The certificate is made fresh each time, since only the key
+// decides who the client is.
+func identity() (tls.Certificate, error) {
+	key, err := loadKey()
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "littolchess"},
+		NotBefore:    time.Now(),
+		NotAfter:     time.Now().AddDate(100, 0, 0),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	if err != nil {
+		return tls.Certificate{}, fmt.Errorf("failed to create certificate: %v", err)
+	}
+
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
+}
+
+// loadKey reads the client's private key, generating and storing one if
+// there isn't one yet.
+func loadKey() (ed25519.PrivateKey, error) {
+	path, err := identityPath()
+	if err != nil {
+		return nil, err
+	}
+
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return createKey(path)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read identity: %v", err)
+	}
+
+	block, _ := pem.Decode(b)
+	if block == nil || block.Type != "PRIVATE KEY" {
+		return nil, fmt.Errorf("malformed identity in %s", path)
+	}
+
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("malformed identity in %s", path)
+	}
+
+	key, ok := parsed.(ed25519.PrivateKey)
+	if !ok {
+		return nil, fmt.Errorf("identity in %s is not an ed25519 key", path)
+	}
+
+	return key, nil
+}
+
+// createKey generates a private key and writes it to path, which must not
+// already exist.
+func createKey(path string) (ed25519.PrivateKey, error) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate identity: %v", err)
+	}
+
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encode identity: %v", err)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("failed to create config directory: %v", err)
+	}
+
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create identity: %v", err)
+	}
+
+	if err := pem.Encode(f, &pem.Block{Type: "PRIVATE KEY", Bytes: der}); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("failed to write identity: %v", err)
+	}
+
+	if err := f.Close(); err != nil {
+		return nil, fmt.Errorf("failed to write identity: %v", err)
+	}
+
+	return key, nil
 }
