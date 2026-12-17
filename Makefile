@@ -3,7 +3,7 @@
 all: check
 
 build:
-	go build -o bin/littolchess ./cmd
+	go build -o bin/ ./cmd/...
 
 run:
 	go run ./cmd/litolchess

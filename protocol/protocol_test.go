@@ -9,14 +9,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamieyoung5/littolchess/internal/chess"
-	"github.com/jamieyoung5/littolchess/internal/protocol"
+	"github.com/jamieyoung5/litolchess/protocol"
 )
 
 func TestMoveRoundTrip(t *testing.T) {
 	want := protocol.Move{
 		UserID: uuid.New(),
-		Move:   chess.Move{FromRow: 6, FromCol: 4, ToRow: 4, ToCol: 4, Promote: 'N'},
+		Move:   protocol.Ply{FromRow: 6, FromCol: 4, ToRow: 4, ToCol: 4, Promote: 'N'},
 		Clock:  &protocol.Clock{White: time.Minute, Black: 2 * time.Minute},
 	}
 

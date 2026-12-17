@@ -1,4 +1,4 @@
-package game
+package client
 
 import (
 	"testing"
@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamieyoung5/littolchess/internal/chess"
+	"github.com/jamieyoung5/litolchess/internal/chess"
 )
 
 func TestUndoMove(t *testing.T) {

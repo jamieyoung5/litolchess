@@ -5,7 +5,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/jamieyoung5/littolchess/internal/protocol"
+	"github.com/jamieyoung5/litolchess/protocol"
 )
 
 // consume handles the user's messages until the connection ends.

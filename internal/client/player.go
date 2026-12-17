@@ -1,6 +1,6 @@
-package game
+package client
 
-import "github.com/jamieyoung5/littolchess/internal/chess"
+import "github.com/jamieyoung5/litolchess/internal/chess"
 
 // Player commands one side.
 type Player interface {

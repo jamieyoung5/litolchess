@@ -11,7 +11,7 @@ import (
 
 	"github.com/jamieyoung5/gostrc"
 
-	"github.com/jamieyoung5/littolchess/internal/protocol"
+	"github.com/jamieyoung5/litolchess/protocol"
 )
 
 // challenges is a directional graph where nodes are user ids, and edges are challenges

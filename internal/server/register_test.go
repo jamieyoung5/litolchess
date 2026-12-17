@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
-	"github.com/jamieyoung5/littolchess/internal/mocks"
-	"github.com/jamieyoung5/littolchess/internal/protocol"
+	"github.com/jamieyoung5/litolchess/internal/mocks"
+	"github.com/jamieyoung5/litolchess/protocol"
 )
 
 func TestValidate(t *testing.T) {

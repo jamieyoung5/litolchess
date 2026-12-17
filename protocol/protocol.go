@@ -7,8 +7,6 @@ import (
 	"uuid"
 
 	"github.com/coder/websocket"
-
-	"github.com/jamieyoung5/littolchess/internal/chess"
 )
 
 type MessageType string
@@ -94,9 +92,24 @@ type ChallengeSettleRequest struct {
 // Move is a move in the game against UserID. The server sends it back to the
 // player who made it and on to their opponent once it's been played.
 type Move struct {
-	UserID uuid.UUID  `json:"user_id"`
-	Move   chess.Move `json:"move"`
-	Clock  *Clock     `json:"clock,omitempty"`
+	UserID uuid.UUID `json:"user_id"`
+	Move   Ply       `json:"move"`
+	Clock  *Clock    `json:"clock,omitempty"`
+}
+
+// Ply is one side moving a piece from one square to another. Rows count down
+// from black's back rank, so row 0 is rank 8 and row 7 is rank 1, and columns
+// count from file a at 0 to file h at 7. Its fields match chess.Move's, so the
+// two convert directly.
+type Ply struct {
+	FromRow int `json:"from_row"`
+	FromCol int `json:"from_col"`
+	ToRow   int `json:"to_row"`
+	ToCol   int `json:"to_col"`
+
+	// Promote is what a pawn reaching the far rank becomes, as an uppercase
+	// letter: 'Q', 'R', 'B' or 'N'. Zero means a queen.
+	Promote byte `json:"promote,omitempty"`
 }
 
 // Clock is the time each side has left, as the server counts it.

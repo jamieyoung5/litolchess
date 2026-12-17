@@ -1,4 +1,4 @@
-package game
+package client
 
 import (
 	"fmt"
@@ -8,7 +8,7 @@ import (
 	"github.com/jamieyoung5/stgui"
 	"github.com/jamieyoung5/stgui/widgets"
 
-	"github.com/jamieyoung5/littolchess/internal/chess"
+	"github.com/jamieyoung5/litolchess/internal/chess"
 )
 
 // timeControls are the games on offer, in menu order. A zero limit is untimed.
@@ -38,7 +38,7 @@ func menu(start func(limit time.Duration) stgui.Action, join func(addr, name str
 	})).OnKey(quit)
 
 	return stgui.NewScreen(options.Focus(0, 0),
-		stgui.Row(widgets.NewLabel("littolchess")),
+		stgui.Row(widgets.NewLabel("litolchess")),
 		stgui.Row(options),
 		stgui.Row(widgets.NewLabel("q: quit")),
 	)
@@ -73,7 +73,7 @@ func onlineMenu(join func(addr, name string) (stgui.Action, error)) *stgui.Scree
 	})).OnKey(quit)
 
 	return stgui.NewScreen(fields.Focus(0, 0),
-		stgui.Row(widgets.NewLabel("littolchess")),
+		stgui.Row(widgets.NewLabel("litolchess")),
 		stgui.Row(labels, fields),
 		stgui.Row(status),
 		stgui.Row(widgets.NewLabel("enter: connect   ctrl-c: quit")),
@@ -90,7 +90,7 @@ func valueOf(input *widgets.Input) string {
 
 // localMenu is the configuration screen for local play.
 func localMenu(start func(limit time.Duration) stgui.Action) *stgui.Screen {
-	return timeMenu("littolchess", "enter: start   b: back   q: quit", start)
+	return timeMenu("litolchess", "enter: start   b: back   q: quit", start)
 }
 
 // timeMenu asks for a time control. b goes back.

@@ -9,18 +9,19 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"go.uber.org/zap"
 
-	"github.com/jamieyoung5/littolchess/internal/protocol"
-	"github.com/jamieyoung5/littolchess/internal/server"
+	"github.com/jamieyoung5/litolchess/internal/server"
+	"github.com/jamieyoung5/litolchess/protocol"
 )
 
 func main() {
 	// Without a config dir the defaults fall back to the working directory.
 	dir, _ := os.UserConfigDir()
-	dir = filepath.Join(dir, "littolchess-server")
+	dir = filepath.Join(dir, "litolchess-server")
 
 	addr := flag.String("addr", ":8080", "address to listen on")
 	certPath := flag.String("cert", filepath.Join(dir, "cert.pem"), "TLS certificate, created with -key if neither exists")
@@ -49,7 +50,7 @@ func main() {
 		TLSConfig:         server.TLSConfig(cert),
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	go func() {

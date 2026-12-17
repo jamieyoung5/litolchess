@@ -1,4 +1,4 @@
-package game
+package client
 
 import (
 	"testing"
@@ -6,7 +6,7 @@ import (
 	"github.com/jamieyoung5/stgui"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamieyoung5/littolchess/internal/chess"
+	"github.com/jamieyoung5/litolchess/internal/chess"
 )
 
 var enter = stgui.Input{Key: stgui.KeyEnter, Control: stgui.ControlSelect}
