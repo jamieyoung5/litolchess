@@ -1,4 +1,4 @@
-package game
+package client
 
 import "github.com/jamieyoung5/litolchess/internal/chess"
 

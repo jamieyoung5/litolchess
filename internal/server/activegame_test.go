@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jamieyoung5/litolchess/internal/chess"
-	"github.com/jamieyoung5/litolchess/internal/protocol"
+	"github.com/jamieyoung5/litolchess/protocol"
 )
 
 // pair is a game between ann, white, and bob, black.
@@ -335,20 +335,20 @@ func TestFinish(t *testing.T) {
 func TestMoveHandler(t *testing.T) {
 	ann, bob, _ := pair(t, 0)
 
-	msg := request(t, protocol.MoveMessageType, 5, protocol.Move{UserID: bob.Info.ID, Move: mv("e2", "e4")})
+	msg := request(t, protocol.MoveMessageType, 5, protocol.Move{UserID: bob.Info.ID, Move: protocol.Ply(mv("e2", "e4"))})
 	assert.False(t, ann.handle(context.Background(), msg))
 
 	notice := expect[protocol.Move](t, bob, protocol.MoveMessageType, 0)
-	assert.Equal(t, protocol.Move{UserID: ann.Info.ID, Move: mv("e2", "e4")}, notice)
+	assert.Equal(t, protocol.Move{UserID: ann.Info.ID, Move: protocol.Ply(mv("e2", "e4"))}, notice)
 
 	reply := expect[protocol.Move](t, ann, protocol.MoveMessageType, 5)
-	assert.Equal(t, protocol.Move{UserID: bob.Info.ID, Move: mv("e2", "e4")}, reply)
+	assert.Equal(t, protocol.Move{UserID: bob.Info.ID, Move: protocol.Ply(mv("e2", "e4"))}, reply)
 }
 
 func TestMoveHandlerSendsClock(t *testing.T) {
 	ann, bob, _ := pair(t, time.Minute)
 
-	msg := request(t, protocol.MoveMessageType, 5, protocol.Move{UserID: bob.Info.ID, Move: mv("e2", "e4")})
+	msg := request(t, protocol.MoveMessageType, 5, protocol.Move{UserID: bob.Info.ID, Move: protocol.Ply(mv("e2", "e4"))})
 	ann.handle(context.Background(), msg)
 
 	notice := expect[protocol.Move](t, bob, protocol.MoveMessageType, 0)
@@ -364,10 +364,10 @@ func TestMoveHandlerRefused(t *testing.T) {
 	ann, bob, _ := pair(t, 0)
 	cat := newTester(t, "cat")
 
-	ann.handle(context.Background(), request(t, protocol.MoveMessageType, 5, protocol.Move{UserID: bob.Info.ID, Move: mv("e2", "e5")}))
+	ann.handle(context.Background(), request(t, protocol.MoveMessageType, 5, protocol.Move{UserID: bob.Info.ID, Move: protocol.Ply(mv("e2", "e5"))}))
 	expectError(t, ann, 5, protocol.InvalidPayload, "illegal move")
 
-	ann.handle(context.Background(), request(t, protocol.MoveMessageType, 6, protocol.Move{UserID: cat.Info.ID, Move: mv("e2", "e4")}))
+	ann.handle(context.Background(), request(t, protocol.MoveMessageType, 6, protocol.Move{UserID: cat.Info.ID, Move: protocol.Ply(mv("e2", "e4"))}))
 	expectError(t, ann, 6, protocol.InvalidPayload, "no game with that user")
 
 	ann.handle(context.Background(), malformed(protocol.MoveMessageType))
@@ -382,7 +382,7 @@ func TestMoveHandlerEndsGame(t *testing.T) {
 	mustPlay(t, g, bob, mv("e7", "e5"))
 	mustPlay(t, g, ann, mv("g2", "g4"))
 
-	bob.handle(context.Background(), request(t, protocol.MoveMessageType, 5, protocol.Move{UserID: ann.Info.ID, Move: mv("d8", "h4")}))
+	bob.handle(context.Background(), request(t, protocol.MoveMessageType, 5, protocol.Move{UserID: ann.Info.ID, Move: protocol.Ply(mv("d8", "h4"))}))
 
 	expect[protocol.Move](t, ann, protocol.MoveMessageType, 0)
 	expect[protocol.Move](t, bob, protocol.MoveMessageType, 5)
@@ -403,7 +403,7 @@ func TestMoveHandlerOutOfTime(t *testing.T) {
 	g.since = time.Now().Add(-time.Second)
 	g.mu.Unlock()
 
-	ann.handle(context.Background(), request(t, protocol.MoveMessageType, 5, protocol.Move{UserID: bob.Info.ID, Move: mv("e2", "e4")}))
+	ann.handle(context.Background(), request(t, protocol.MoveMessageType, 5, protocol.Move{UserID: bob.Info.ID, Move: protocol.Ply(mv("e2", "e4"))}))
 
 	for _, u := range []*tester{ann, bob} {
 		over := expect[protocol.GameOver](t, u, protocol.GameOverMessageType, 0)

@@ -1,4 +1,4 @@
-package game
+package client
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 	"github.com/jamieyoung5/stgui/widgets"
 
 	"github.com/jamieyoung5/litolchess/internal/chess"
-	"github.com/jamieyoung5/litolchess/internal/protocol"
+	"github.com/jamieyoung5/litolchess/protocol"
 )
 
 const writeTimeout = time.Second
@@ -216,7 +216,7 @@ func (l *lobby) newGame(with uuid.UUID, side chess.Side, limit time.Duration) *B
 	board := newOnlineBoard(limit, &online{
 		side: side,
 		move: func(m chess.Move) {
-			l.request(protocol.MoveMessageType, protocol.Move{UserID: with, Move: m})
+			l.request(protocol.MoveMessageType, protocol.Move{UserID: with, Move: protocol.Ply(m)})
 		},
 		resign: func() {
 			l.request(protocol.ResignMessageType, protocol.Resign{UserID: with})
@@ -436,7 +436,7 @@ func (l *lobby) moved(m protocol.Move) {
 		return
 	}
 
-	board.receive(m.Move)
+	board.receive(chess.Move(m.Move))
 	if m.Clock != nil {
 		board.setClock(m.Clock.White, m.Clock.Black)
 	}

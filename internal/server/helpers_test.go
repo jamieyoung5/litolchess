@@ -15,7 +15,7 @@ import (
 
 	"github.com/jamieyoung5/litolchess/internal/chess"
 	"github.com/jamieyoung5/litolchess/internal/mocks"
-	"github.com/jamieyoung5/litolchess/internal/protocol"
+	"github.com/jamieyoung5/litolchess/protocol"
 )
 
 // wait is how long a test waits for a message that should come.

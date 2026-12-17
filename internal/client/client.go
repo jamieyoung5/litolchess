@@ -1,4 +1,4 @@
-package game
+package client
 
 import (
 	"bytes"
@@ -25,7 +25,7 @@ import (
 	"github.com/jamieyoung5/stgui"
 	"github.com/jamieyoung5/stgui/events"
 
-	"github.com/jamieyoung5/litolchess/internal/protocol"
+	"github.com/jamieyoung5/litolchess/protocol"
 )
 
 // version is sent when registering. The server allows up to 6 characters.

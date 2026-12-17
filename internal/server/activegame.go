@@ -11,7 +11,7 @@ import (
 	"github.com/jamieyoung5/gostrc"
 
 	"github.com/jamieyoung5/litolchess/internal/chess"
-	"github.com/jamieyoung5/litolchess/internal/protocol"
+	"github.com/jamieyoung5/litolchess/protocol"
 )
 
 var games = gostrc.NewGraph[uuid.UUID, *Game]()
@@ -307,7 +307,7 @@ func (u *User) move(ctx context.Context, msg protocol.Envelope) bool {
 		return done
 	}
 
-	t, err := game.play(u, req.Move)
+	t, err := game.play(u, chess.Move(req.Move))
 	if err != nil {
 		return u.refuse(ctx, msg.ID, protocol.InvalidPayload, err.Error())
 	}

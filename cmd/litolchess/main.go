@@ -1,7 +1,7 @@
 package main
 
-import "github.com/jamieyoung5/litolchess/internal/game"
+import "github.com/jamieyoung5/litolchess/internal/client"
 
 func main() {
-	game.Play()
+	client.Play()
 }

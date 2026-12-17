@@ -12,7 +12,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/jamieyoung5/litolchess/internal/mocks"
-	"github.com/jamieyoung5/litolchess/internal/protocol"
+	"github.com/jamieyoung5/litolchess/protocol"
 )
 
 func TestNewUser(t *testing.T) {

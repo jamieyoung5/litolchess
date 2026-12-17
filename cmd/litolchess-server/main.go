@@ -13,8 +13,8 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/jamieyoung5/litolchess/internal/protocol"
 	"github.com/jamieyoung5/litolchess/internal/server"
+	"github.com/jamieyoung5/litolchess/protocol"
 )
 
 func main() {

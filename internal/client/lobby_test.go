@@ -1,4 +1,4 @@
-package game
+package client
 
 import (
 	"context"
@@ -19,7 +19,7 @@ import (
 
 	"github.com/jamieyoung5/litolchess/internal/chess"
 	"github.com/jamieyoung5/litolchess/internal/mocks"
-	"github.com/jamieyoung5/litolchess/internal/protocol"
+	"github.com/jamieyoung5/litolchess/protocol"
 )
 
 var (
@@ -299,7 +299,7 @@ func TestBoardRequests(t *testing.T) {
 
 	moves(t, board, s, "e2", "e4")
 	m, _ := wrote[protocol.Move](t, h, protocol.MoveMessageType)
-	assert.Equal(t, protocol.Move{UserID: ann.ID, Move: mv("e2", "e4")}, m)
+	assert.Equal(t, protocol.Move{UserID: ann.ID, Move: protocol.Ply(mv("e2", "e4"))}, m)
 
 	s.Cursor.Select(key('d'))
 	d, _ := wrote[protocol.Draw](t, h, protocol.DrawMessageType)
@@ -318,13 +318,13 @@ func TestMoved(t *testing.T) {
 	h := newHarness(t, ann)
 	board := h.playing(t, ann, chess.White, time.Minute)
 
-	h.moved(protocol.Move{UserID: ann.ID, Move: mv("e2", "e4"), Clock: &protocol.Clock{White: 50 * time.Second, Black: time.Minute}})
+	h.moved(protocol.Move{UserID: ann.ID, Move: protocol.Ply(mv("e2", "e4")), Clock: &protocol.Clock{White: 50 * time.Second, Black: time.Minute}})
 
 	assert.Equal(t, byte('P'), board.Piece(sq("e4")))
 	assert.Equal(t, 50*time.Second, board.clock.Left(chess.White))
 	assert.Contains(t, h.screen.Render(), "their move")
 
-	h.moved(protocol.Move{UserID: bob.ID, Move: mv("e7", "e5")})
+	h.moved(protocol.Move{UserID: bob.ID, Move: protocol.Ply(mv("e7", "e5"))})
 	assert.Equal(t, chess.Black, board.Turn())
 }
 
@@ -367,7 +367,7 @@ func TestTookBackAsked(t *testing.T) {
 func TestTookBack(t *testing.T) {
 	h := newHarness(t, ann)
 	board := h.playing(t, ann, chess.White, time.Minute)
-	h.moved(protocol.Move{UserID: ann.ID, Move: mv("e2", "e4")})
+	h.moved(protocol.Move{UserID: ann.ID, Move: protocol.Ply(mv("e2", "e4"))})
 
 	h.tookBack(0, protocol.Takeback{UserID: ann.ID, Undone: 1, Clock: &protocol.Clock{White: 40 * time.Second, Black: 30 * time.Second}})
 
@@ -550,7 +550,7 @@ func TestListen(t *testing.T) {
 	serverSends(t, h,
 		envelope(t, protocol.UsersMessageType, 0, []protocol.UserInfo{ann, bob}),
 		envelope(t, protocol.ChallengeMessageType, 0, protocol.ChallengeResponse{UserID: ann.ID, Status: protocol.AcceptedChallengeStatus, Side: "white"}),
-		envelope(t, protocol.MoveMessageType, 0, protocol.Move{UserID: ann.ID, Move: mv("e2", "e4")}),
+		envelope(t, protocol.MoveMessageType, 0, protocol.Move{UserID: ann.ID, Move: protocol.Ply(mv("e2", "e4"))}),
 		envelope(t, protocol.DrawMessageType, 0, protocol.Draw{UserID: ann.ID}),
 		envelope(t, protocol.TakebackMessageType, 0, protocol.Takeback{UserID: ann.ID, Undone: 1}),
 		envelope(t, protocol.GameOverMessageType, 0, protocol.GameOver{UserID: ann.ID, Reason: "white resigns", Winner: "black"}),
