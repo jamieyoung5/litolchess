@@ -38,6 +38,8 @@ type lobby struct {
 	// order they were started in, for flipping between them.
 	games map[uuid.UUID]*Board
 	order []uuid.UUID
+	// names are the names of our opponents, who may have gone offline.
+	names map[uuid.UUID]string
 	// lastID numbers our requests, so replies can be told from notices.
 	lastID int
 
@@ -59,6 +61,7 @@ func newLobby(c protocol.Conn, id uuid.UUID, name string, send func(events.Event
 		sent:     make(map[uuid.UUID]time.Duration),
 		received: make(map[uuid.UUID]time.Duration),
 		games:    make(map[uuid.UUID]*Board),
+		names:    make(map[uuid.UUID]string),
 		players:  stgui.NewGrid(nil, &stgui.GridStyle{VerticalDivider: " ", SelectedStyle: stgui.StyleReverse}),
 		status:   widgets.NewLabel(""),
 	}
@@ -93,6 +96,11 @@ func (l *lobby) refresh() {
 		}
 
 		rows = append(rows, append([]any{widgets.NewLabel(name)}, l.actions(u)...))
+	}
+	for _, id := range l.order {
+		if !l.isOnline(id) {
+			rows = append(rows, append([]any{widgets.NewLabel(l.name(id) + " (away)")}, l.actions(protocol.UserInfo{ID: id})...))
+		}
 	}
 	if len(rows) == 0 {
 		rows = append(rows, []any{widgets.NewLabel("nobody else is here")})
@@ -236,6 +244,9 @@ func (l *lobby) newGame(with uuid.UUID, side chess.Side, limit time.Duration) *B
 
 	l.games[with] = board
 	l.order = append(l.order, with)
+	if l.isOnline(with) {
+		l.names[with] = l.name(with)
+	}
 
 	return board
 }
@@ -362,15 +373,6 @@ func (l *lobby) setOnline(online []protocol.UserInfo) {
 
 	for _, m := range []map[uuid.UUID]time.Duration{l.sent, l.received} {
 		maps.DeleteFunc(m, func(id uuid.UUID, _ time.Duration) bool { return !here[id] })
-	}
-
-	// The server ends their games too, but its notice can't be relied on to
-	// get through.
-	for id, board := range l.games {
-		if !here[id] {
-			board.stop("opponent left", board.online.side)
-			l.endGame(id)
-		}
 	}
 
 	l.refresh()
@@ -514,5 +516,47 @@ func (l *lobby) name(id uuid.UUID) string {
 		}
 	}
 
+	if name, ok := l.names[id]; ok {
+		return name
+	}
+
 	return "that player"
+}
+
+func (l *lobby) isOnline(id uuid.UUID) bool {
+	return slices.ContainsFunc(l.online, func(u protocol.UserInfo) bool { return u.ID == id })
+}
+
+// resume sets up the boards of games we were already playing.
+func (l *lobby) resume(games []protocol.Game) {
+	for _, g := range games {
+		side, ok := chess.ParseSide(g.Side)
+		if !ok {
+			continue
+		}
+
+		l.names[g.Opponent.ID] = g.Opponent.Name
+		board := l.newGame(g.Opponent.ID, side, g.Limit)
+		for _, m := range g.Moves {
+			board.receive(chess.Move(m))
+		}
+		if g.Clock != nil {
+			board.setClock(g.Clock.White, g.Clock.Black)
+		}
+		if offer, ok := chess.ParseSide(g.Offer); ok {
+			board.offer = offer
+			board.offered("draw", offer)
+		}
+		if asked, ok := chess.ParseSide(g.Takeback); ok {
+			board.offered("takeback", asked)
+		}
+	}
+
+	switch n := len(l.games); {
+	case n == 1:
+		l.say("you have a game in progress")
+	case n > 1:
+		l.say(fmt.Sprintf("you have %d games in progress", n))
+	}
+	l.refresh()
 }

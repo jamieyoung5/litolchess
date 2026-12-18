@@ -88,16 +88,18 @@ func (u *User) startGame(ctx context.Context, other *User, limit time.Duration) 
 		white, black = other, u
 	}
 
-	game := newGame(white, black, limit)
-	if !games.AddEdge(u.Info.ID, other.Info.ID, game) {
+	game := newGame(white.Info, black.Info, limit)
+	game.mu.Lock()
+	added := games.SetIfAbsent(game.key(), game)
+	game.mu.Unlock()
+	if !added {
 		// already playing each other
 		game.finish()
 		return unavailable
 	}
 
-	// They may have left since, after their games were ended.
+	// They may have left since.
 	if _, ok := store.Get(other.Info.ID); !ok {
-		games.RemoveEdge(u.Info.ID, other.Info.ID)
 		game.finish()
 		return unavailable
 	}
@@ -110,7 +112,6 @@ func (u *User) startGame(ctx context.Context, other *User, limit time.Duration) 
 		Limit:  limit,
 	})
 	if err != nil {
-		games.RemoveEdge(u.Info.ID, other.Info.ID)
 		game.finish()
 		return unavailable
 	}
@@ -158,7 +159,7 @@ func (u *User) openChallenge(ctx context.Context, to uuid.UUID, limit time.Durat
 		return unavailable
 	}
 
-	if _, playing := games.Edge(u.Info.ID, to); playing {
+	if _, playing := games.Get(pairOf(u.Info.ID, to)); playing {
 		return unavailable
 	}
 

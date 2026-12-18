@@ -13,7 +13,7 @@ go install github.com/jamieyoung5/litolchess/cmd/litolchess-server@latest
 
 ## Usage
 
-Run `litolchess` to play. Run `litolchess-server` to host a server, which listens on port 8080 by default (`-addr` to change it).
+Run `litolchess` to play. Run `litolchess-server` to host a server, which listens on port 8080 by default (`-addr` to change it). Games in progress survive a restart (`-games` sets where they are saved), and a player who disconnects has two minutes to come back before they forfeit.
 
 ## License
 

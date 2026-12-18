@@ -39,8 +39,14 @@ func register(ctx context.Context, u *User) error {
 	u.Info.DisplayID = u.Info.ID.String()[:4]
 	u.Client = &Client{Version: req.ClientVersion}
 	store.Set(u.Info.ID, u)
+	back(u.Info.ID)
 
-	return u.send(ctx, protocol.RegisterResponse{ID: u.Info.ID.String()})
+	resp := protocol.RegisterResponse{ID: u.Info.ID.String()}
+	for _, g := range gamesOf(u.Info.ID) {
+		resp.Games = append(resp.Games, g.resume(u.Info.ID))
+	}
+
+	return u.send(ctx, resp)
 }
 
 func validate(req protocol.RegisterRequest) error {

@@ -67,6 +67,28 @@ func TestRegister(t *testing.T) {
 	assert.Equal(t, protocol.RegisterResponse{ID: u.Info.ID.String()}, <-queue)
 }
 
+func TestRegisterSendsGames(t *testing.T) {
+	reset(t)
+	u, queue := registering(t, `{"type":"register","payload":{"name":"ann","client_version":"0.1"}}`)
+	bob := newTester(t, "bob")
+	u.Info.Name = "ann"
+	g := newGame(u.Info, bob.Info, 0)
+	require.True(t, games.SetIfAbsent(g.key(), g))
+	t.Cleanup(func() { g.finish() })
+	gone(u.Info.ID)
+
+	require.NoError(t, register(context.Background(), u))
+
+	resp := (<-queue).(protocol.RegisterResponse)
+	require.Len(t, resp.Games, 1)
+	assert.Equal(t, bob.Info, resp.Games[0].Opponent)
+	assert.Equal(t, "white", resp.Games[0].Side)
+
+	awayMu.Lock()
+	assert.NotContains(t, away, u.Info.ID, "back in time")
+	awayMu.Unlock()
+}
+
 func TestRegisterRefuses(t *testing.T) {
 	for _, tc := range []struct {
 		name string

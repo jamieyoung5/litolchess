@@ -75,13 +75,14 @@ func join(addr, name string, send func(events.Event)) (stgui.Action, error) {
 		return stgui.Stay(), fmt.Errorf("couldn't reach %s", addr)
 	}
 
-	id, err := register(ctx, c, name)
+	id, games, err := register(ctx, c, name)
 	if err != nil {
 		c.CloseNow()
 		return stgui.Stay(), err
 	}
 
 	l := newLobby(c, id, name, send)
+	l.resume(games)
 	go l.listen()
 
 	return stgui.Push(l.screen), nil
@@ -133,33 +134,34 @@ func dial(ctx context.Context, addr string, cert tls.Certificate) (*websocket.Co
 	return c, nil
 }
 
-// register signs in as name and returns the id the server gave us.
-func register(ctx context.Context, c protocol.Conn, name string) (uuid.UUID, error) {
+// register signs in as name and returns the id the server gave us, and the
+// games we're still playing.
+func register(ctx context.Context, c protocol.Conn, name string) (uuid.UUID, []protocol.Game, error) {
 	payload, err := json.Marshal(protocol.RegisterRequest{Name: name, ClientVersion: version})
 	if err != nil {
-		return uuid.Nil(), err
+		return uuid.Nil(), nil, err
 	}
 
 	err = protocol.Write(ctx, c, protocol.Envelope{Type: protocol.RegisterMessageType, Payload: payload})
 	if err != nil {
-		return uuid.Nil(), errors.New("couldn't register")
+		return uuid.Nil(), nil, errors.New("couldn't register")
 	}
 
 	var resp protocol.RegisterResponse
 	if err := protocol.Read(ctx, c, &resp); err != nil {
 		var closed websocket.CloseError
 		if errors.As(err, &closed) {
-			return uuid.Nil(), fmt.Errorf("refused: %s", closed.Reason)
+			return uuid.Nil(), nil, fmt.Errorf("refused: %s", closed.Reason)
 		}
-		return uuid.Nil(), errors.New("no reply from server")
+		return uuid.Nil(), nil, errors.New("no reply from server")
 	}
 
 	id, err := uuid.Parse(resp.ID)
 	if err != nil {
-		return uuid.Nil(), errors.New("bad reply from server")
+		return uuid.Nil(), nil, errors.New("bad reply from server")
 	}
 
-	return id, nil
+	return id, resp.Games, nil
 }
 
 // leave deregisters and closes the connection.

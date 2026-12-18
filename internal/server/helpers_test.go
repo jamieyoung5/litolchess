@@ -27,7 +27,14 @@ func reset(t *testing.T) {
 
 	store = cache.NewSimple[uuid.UUID, *User]()
 	challenges = gostrc.NewDiGraph[uuid.UUID, *Challenge]()
-	games = gostrc.NewGraph[uuid.UUID, *Game]()
+	games = cache.NewSimple[pair, *Game]()
+
+	awayMu.Lock()
+	for _, timer := range away {
+		timer.Stop()
+	}
+	away = make(map[uuid.UUID]*time.Timer)
+	awayMu.Unlock()
 }
 
 // tester is a registered user whose messages land on queue.
@@ -117,9 +124,9 @@ func malformed(typ protocol.MessageType) protocol.Envelope {
 func startPlaying(t *testing.T, white, black *tester, limit time.Duration) *Game {
 	t.Helper()
 
-	g := newGame(white.User, black.User, limit)
-	require.True(t, games.AddEdge(white.Info.ID, black.Info.ID, g))
-	t.Cleanup(g.finish)
+	g := newGame(white.Info, black.Info, limit)
+	require.True(t, games.SetIfAbsent(g.key(), g))
+	t.Cleanup(func() { g.finish() })
 
 	return g
 }

@@ -163,9 +163,9 @@ func TestAcceptChallenge(t *testing.T) {
 
 	assert.ElementsMatch(t, []string{"white", "black"}, []string{reply.Side, notice.Side})
 
-	g, ok := games.Edge(ann.Info.ID, bob.Info.ID)
+	g, ok := games.Get(pairOf(ann.Info.ID, bob.Info.ID))
 	require.True(t, ok)
-	t.Cleanup(g.finish)
+	t.Cleanup(func() { g.finish() })
 
 	side, _ := g.side(bob.User)
 	assert.Equal(t, reply.Side, side.String())
@@ -192,7 +192,7 @@ func TestRejectChallenge(t *testing.T) {
 
 	_, ok := challenges.Edge(ann.Info.ID, bob.Info.ID)
 	assert.False(t, ok)
-	_, ok = games.Edge(ann.Info.ID, bob.Info.ID)
+	_, ok = games.Get(pairOf(ann.Info.ID, bob.Info.ID))
 	assert.False(t, ok)
 }
 
@@ -269,7 +269,7 @@ func TestSettleAfterChallengerLeft(t *testing.T) {
 
 	reply := expect[protocol.ChallengeResponse](t, bob, protocol.ChallengeMessageType, 2)
 	assert.Equal(t, protocol.RejectedUnavailable, reply.Context)
-	_, ok := games.Edge(ann.Info.ID, bob.Info.ID)
+	_, ok := games.Get(pairOf(ann.Info.ID, bob.Info.ID))
 	assert.False(t, ok)
 }
 
@@ -282,7 +282,7 @@ func TestStartGameAlreadyPlaying(t *testing.T) {
 	resp := bob.startGame(context.Background(), ann.User, 0)
 
 	assert.Equal(t, protocol.RejectedUnavailable, resp.Context)
-	g, _ := games.Edge(ann.Info.ID, bob.Info.ID)
+	g, _ := games.Get(pairOf(ann.Info.ID, bob.Info.ID))
 	assert.Same(t, existing, g)
 	ann.quiet(t)
 }
@@ -296,7 +296,7 @@ func TestStartGameOtherLeft(t *testing.T) {
 	resp := bob.startGame(context.Background(), ann.User, 0)
 
 	assert.Equal(t, protocol.RejectedUnavailable, resp.Context)
-	_, ok := games.Edge(ann.Info.ID, bob.Info.ID)
+	_, ok := games.Get(pairOf(ann.Info.ID, bob.Info.ID))
 	assert.False(t, ok)
 }
 
@@ -309,7 +309,7 @@ func TestStartGameNotifyFails(t *testing.T) {
 	resp := bob.startGame(cancelled(), ann.User, 0)
 
 	assert.Equal(t, protocol.RejectedUnavailable, resp.Context)
-	_, ok := games.Edge(ann.Info.ID, bob.Info.ID)
+	_, ok := games.Get(pairOf(ann.Info.ID, bob.Info.ID))
 	assert.False(t, ok)
 }
 
@@ -323,7 +323,7 @@ func TestStartGamePicksBothColours(t *testing.T) {
 		resp := bob.startGame(context.Background(), ann.User, 0)
 		seen[resp.Side] = true
 
-		g, _ := games.RemoveEdge(ann.Info.ID, bob.Info.ID)
+		g, _ := games.Get(pairOf(ann.Info.ID, bob.Info.ID))
 		g.finish()
 		ann.next(t)
 	}

@@ -62,8 +62,23 @@ type RegisterRequest struct {
 	ClientVersion string `json:"client_version"`
 }
 
+// RegisterResponse welcomes a user. Games are the games they're still in.
 type RegisterResponse struct {
-	ID string `json:"id"`
+	ID    string `json:"id"`
+	Games []Game `json:"games,omitempty"`
+}
+
+// Game is a game in progress against Opponent, played as Side. Moves are the
+// moves so far, and Offer and Takeback are the side asking for a draw or a
+// takeback, if one is.
+type Game struct {
+	Opponent UserInfo      `json:"opponent"`
+	Side     string        `json:"side"`
+	Limit    time.Duration `json:"limit,omitempty"`
+	Moves    []Ply         `json:"moves,omitempty"`
+	Clock    *Clock        `json:"clock,omitempty"`
+	Offer    string        `json:"offer,omitempty"`
+	Takeback string        `json:"takeback,omitempty"`
 }
 
 // ChallengeRequest challenges ID to a game with Limit on each clock, zero for
