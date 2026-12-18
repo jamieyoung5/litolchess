@@ -8,6 +8,12 @@ github.com/jamieyoung5/gostrc v1.3.3-0.20261213232331-0cf48ff6b8cf h1:wHHxHi3mVq
 github.com/jamieyoung5/gostrc v1.3.3-0.20261213232331-0cf48ff6b8cf/go.mod h1:ugSwIRlE31ZZXw3nq3vWV+KKq+HFj34fUNRMta24FSU=
 github.com/jamieyoung5/gostrc v1.3.3 h1:bJBbguY7zTxDIPk84xdBhxj890CAiTV+2wE9sx9IekE=
 github.com/jamieyoung5/gostrc v1.3.3/go.mod h1:ugSwIRlE31ZZXw3nq3vWV+KKq+HFj34fUNRMta24FSU=
+github.com/jamieyoung5/gostrc v1.3.4 h1:5sf/9R3ZFwynmUkVBZMxPLlqz4i22bdtV2FxhCn+qFE=
+github.com/jamieyoung5/gostrc v1.3.4/go.mod h1:ugSwIRlE31ZZXw3nq3vWV+KKq+HFj34fUNRMta24FSU=
+github.com/jamieyoung5/gostrc v1.3.5-0.20261217220517-6be197a78c8d h1:oAC9IQJTDJKKIRlrj+qlU+2f2wXiOPyB5Edqzm5I1F0=
+github.com/jamieyoung5/gostrc v1.3.5-0.20261217220517-6be197a78c8d/go.mod h1:ugSwIRlE31ZZXw3nq3vWV+KKq+HFj34fUNRMta24FSU=
+github.com/jamieyoung5/gostrc v1.3.5-0.20261218095342-18a891ccba64 h1:psZ25nEZon/9rbydW8BGoK42gEvvLAbEk2tGjMEaLGU=
+github.com/jamieyoung5/gostrc v1.3.5-0.20261218095342-18a891ccba64/go.mod h1:ugSwIRlE31ZZXw3nq3vWV+KKq+HFj34fUNRMta24FSU=
 github.com/jamieyoung5/stgui v1.1.10 h1:7Wm+yFWmqZGMZoF6w8jJagl9NDJYaB/lc9Llj/yyVYI=
 github.com/jamieyoung5/stgui v1.1.10/go.mod h1:gwPu/fmCnOCj8mz0af3wQLoI2/52+QRHPlKZb3uzsLU=
 github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=

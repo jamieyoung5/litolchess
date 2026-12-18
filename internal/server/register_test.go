@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/coder/websocket"
@@ -65,6 +66,36 @@ func TestRegister(t *testing.T) {
 	assert.Same(t, u, got)
 
 	assert.Equal(t, protocol.RegisterResponse{ID: u.Info.ID.String()}, <-queue)
+}
+
+func TestRegisterSendsGames(t *testing.T) {
+	reset(t)
+	u, queue := registering(t, `{"type":"register","payload":{"name":"ann","client_version":"0.1"}}`)
+	bob := newTester(t, "bob")
+	u.Info.Name = "ann"
+	g := newGame(u.Info, bob.Info, 0)
+	require.True(t, g.add())
+	t.Cleanup(func() { g.finish() })
+	gone(u.Info.ID)
+	cat := newTester(t, "cat")
+	dan := newTester(t, "dan")
+	challenges.AddEdge(u.Info.ID, cat.Info.ID, &Challenge{From: u.Info, To: cat.Info, Limit: time.Minute})
+	challenges.AddEdge(dan.Info.ID, u.Info.ID, &Challenge{From: dan.Info, To: u.Info})
+
+	require.NoError(t, register(context.Background(), u))
+
+	resp := (<-queue).(protocol.RegisterResponse)
+	require.Len(t, resp.Games, 1)
+	assert.Equal(t, bob.Info, resp.Games[0].Opponent)
+	assert.Equal(t, "white", resp.Games[0].Side)
+	assert.Equal(t, []protocol.Challenge{
+		{User: cat.Info, Sent: true, Limit: time.Minute},
+		{User: dan.Info},
+	}, resp.Challenges)
+
+	awayMu.Lock()
+	assert.NotContains(t, away, u.Info.ID, "back in time")
+	awayMu.Unlock()
 }
 
 func TestRegisterRefuses(t *testing.T) {

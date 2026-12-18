@@ -50,10 +50,11 @@ func TestRegister(t *testing.T) {
 		Return(nil)
 	conn.EXPECT().Reader(mock.Anything).Return(websocket.MessageText, strings.NewReader(`{"id":"`+id.String()+`"}`), nil)
 
-	got, err := register(context.Background(), conn, "ann")
+	got, welcome, err := register(context.Background(), conn, "ann")
 
 	require.NoError(t, err)
 	assert.Equal(t, id, got)
+	assert.Equal(t, protocol.RegisterResponse{ID: id.String()}, welcome)
 }
 
 func TestRegisterFails(t *testing.T) {
@@ -75,7 +76,7 @@ func TestRegisterFails(t *testing.T) {
 			conn.EXPECT().Reader(mock.Anything).Return(websocket.MessageText, strings.NewReader(tc.body), tc.read)
 		}
 
-		id, err := register(context.Background(), conn, "ann")
+		id, _, err := register(context.Background(), conn, "ann")
 
 		assert.EqualError(t, err, tc.want, tc.name)
 		assert.Equal(t, uuid.Nil(), id, tc.name)

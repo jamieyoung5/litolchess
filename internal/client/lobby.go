@@ -1,11 +1,12 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"slices"
+	"strings"
 	"time"
 	"uuid"
 
@@ -38,6 +39,8 @@ type lobby struct {
 	// order they were started in, for flipping between them.
 	games map[uuid.UUID]*Board
 	order []uuid.UUID
+	// names are the names of our opponents, who may have gone offline.
+	names map[uuid.UUID]string
 	// lastID numbers our requests, so replies can be told from notices.
 	lastID int
 
@@ -59,6 +62,7 @@ func newLobby(c protocol.Conn, id uuid.UUID, name string, send func(events.Event
 		sent:     make(map[uuid.UUID]time.Duration),
 		received: make(map[uuid.UUID]time.Duration),
 		games:    make(map[uuid.UUID]*Board),
+		names:    make(map[uuid.UUID]string),
 		players:  stgui.NewGrid(nil, &stgui.GridStyle{VerticalDivider: " ", SelectedStyle: stgui.StyleReverse}),
 		status:   widgets.NewLabel(""),
 	}
@@ -93,6 +97,9 @@ func (l *lobby) refresh() {
 		}
 
 		rows = append(rows, append([]any{widgets.NewLabel(name)}, l.actions(u)...))
+	}
+	for _, id := range l.away() {
+		rows = append(rows, append([]any{widgets.NewLabel(l.name(id) + " (away)")}, l.actions(protocol.UserInfo{ID: id})...))
 	}
 	if len(rows) == 0 {
 		rows = append(rows, []any{widgets.NewLabel("nobody else is here")})
@@ -236,6 +243,7 @@ func (l *lobby) newGame(with uuid.UUID, side chess.Side, limit time.Duration) *B
 
 	l.games[with] = board
 	l.order = append(l.order, with)
+	l.remember(with)
 
 	return board
 }
@@ -350,26 +358,10 @@ func (l *lobby) tick(done <-chan struct{}) {
 // setOnline takes the new list of who's online, forgetting anything to do
 // with those who left.
 func (l *lobby) setOnline(online []protocol.UserInfo) {
-	here := make(map[uuid.UUID]bool)
-
 	l.online = l.online[:0]
 	for _, u := range online {
 		if u.ID != l.id {
 			l.online = append(l.online, u)
-			here[u.ID] = true
-		}
-	}
-
-	for _, m := range []map[uuid.UUID]time.Duration{l.sent, l.received} {
-		maps.DeleteFunc(m, func(id uuid.UUID, _ time.Duration) bool { return !here[id] })
-	}
-
-	// The server ends their games too, but its notice can't be relied on to
-	// get through.
-	for id, board := range l.games {
-		if !here[id] {
-			board.stop("opponent left", board.online.side)
-			l.endGame(id)
 		}
 	}
 
@@ -387,6 +379,7 @@ func (l *lobby) challenged(id int, resp protocol.ChallengeResponse) stgui.Action
 
 	switch resp.Status {
 	case protocol.PendingChallengeStatus:
+		l.remember(who)
 		if id != 0 {
 			l.sent[who] = resp.Limit
 		} else {
@@ -514,5 +507,100 @@ func (l *lobby) name(id uuid.UUID) string {
 		}
 	}
 
+	if name, ok := l.names[id]; ok {
+		return name
+	}
+
 	return "that player"
+}
+
+func (l *lobby) isOnline(id uuid.UUID) bool {
+	return slices.ContainsFunc(l.online, func(u protocol.UserInfo) bool { return u.ID == id })
+}
+
+// remember keeps the name of a player we have a game or challenge with, for
+// if they go offline.
+func (l *lobby) remember(id uuid.UUID) {
+	if l.isOnline(id) {
+		l.names[id] = l.name(id)
+	}
+}
+
+// away are the players we have games or challenges with who are offline: our
+// opponents in the order we started playing, then the rest by name.
+func (l *lobby) away() []uuid.UUID {
+	var ids []uuid.UUID
+	for _, id := range l.order {
+		if !l.isOnline(id) {
+			ids = append(ids, id)
+		}
+	}
+
+	var challengers []uuid.UUID
+	for _, m := range []map[uuid.UUID]time.Duration{l.sent, l.received} {
+		for id := range m {
+			if !l.isOnline(id) && l.games[id] == nil && !slices.Contains(challengers, id) {
+				challengers = append(challengers, id)
+			}
+		}
+	}
+	slices.SortFunc(challengers, func(a, b uuid.UUID) int { return cmp.Compare(l.name(a), l.name(b)) })
+
+	return append(ids, challengers...)
+}
+
+// resume picks up the games and challenges we left on the server.
+func (l *lobby) resume(welcome protocol.RegisterResponse) {
+	for _, c := range welcome.Challenges {
+		l.names[c.User.ID] = c.User.Name
+		if c.Sent {
+			l.sent[c.User.ID] = c.Limit
+		} else {
+			l.received[c.User.ID] = c.Limit
+		}
+	}
+
+	for _, g := range welcome.Games {
+		side, ok := chess.ParseSide(g.Side)
+		if !ok {
+			continue
+		}
+
+		l.names[g.Opponent.ID] = g.Opponent.Name
+		board := l.newGame(g.Opponent.ID, side, g.Limit)
+		for _, m := range g.Moves {
+			board.receive(chess.Move(m))
+		}
+		if g.Clock != nil {
+			board.setClock(g.Clock.White, g.Clock.Black)
+		}
+		if offer, ok := chess.ParseSide(g.Offer); ok {
+			board.offer = offer
+			board.offered("draw", offer)
+		}
+		if asked, ok := chess.ParseSide(g.Takeback); ok {
+			board.offered("takeback", asked)
+		}
+	}
+
+	var waiting []string
+	if n := len(l.games); n > 0 {
+		waiting = append(waiting, plural(n, "game")+" in progress")
+	}
+	if n := len(l.received); n > 0 {
+		waiting = append(waiting, plural(n, "challenge")+" to answer")
+	}
+	if len(waiting) > 0 {
+		l.say("you have " + strings.Join(waiting, " and "))
+	}
+	l.refresh()
+}
+
+// plural is n of thing, "a game" or "2 games".
+func plural(n int, thing string) string {
+	if n == 1 {
+		return "a " + thing
+	}
+
+	return fmt.Sprintf("%d %ss", n, thing)
 }

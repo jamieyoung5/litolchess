@@ -115,11 +115,11 @@ func joinAs(t *testing.T, srv *httptest.Server, cert tls.Certificate, name strin
 	c, err := dialAs(t, srv, &cert)
 	require.NoError(t, err)
 
-	return c, signIn(t, c, name)
+	return c, signIn(t, c, name).ID
 }
 
-// signIn registers c as name and returns the ID the server gave.
-func signIn(t *testing.T, c *websocket.Conn, name string) string {
+// signIn registers c as name and returns the server's welcome.
+func signIn(t *testing.T, c *websocket.Conn, name string) protocol.RegisterResponse {
 	t.Helper()
 
 	ctx := context.Background()
@@ -130,7 +130,7 @@ func signIn(t *testing.T, c *websocket.Conn, name string) string {
 	require.NoError(t, protocol.Read(ctx, c, &resp))
 	require.NotEmpty(t, resp.ID)
 
-	return resp.ID
+	return resp
 }
 
 // names reads a users message and returns who's online.
@@ -181,8 +181,23 @@ func TestServerRefusesBadRegistration(t *testing.T) {
 	assert.Equal(t, protocol.StatusInvalidRegistration, websocket.CloseStatus(err))
 }
 
-func TestServerEndsGamesOfLeaver(t *testing.T) {
+// serverGame starts a game between two registered users.
+func serverGame(t *testing.T, white, black string) *Game {
+	t.Helper()
+
+	w, _ := store.Get(idOf(t, white))
+	b, _ := store.Get(idOf(t, black))
+	g := newGame(w.Info, b.Info, 0)
+	require.True(t, g.add())
+	t.Cleanup(func() { g.finish() })
+
+	return g
+}
+
+func TestServerForfeitsLeaverAfterGrace(t *testing.T) {
 	reset(t)
+	graceFor = 50 * time.Millisecond
+	t.Cleanup(func() { graceFor = 2 * time.Minute })
 	srv := serve(t)
 
 	ann := join(t, srv, "ann")
@@ -190,13 +205,10 @@ func TestServerEndsGamesOfLeaver(t *testing.T) {
 	bob := join(t, srv, "bob")
 	names(t, ann)
 	names(t, bob)
-
-	a, _ := store.Get(idOf(t, "ann"))
-	b, _ := store.Get(idOf(t, "bob"))
-	g := newGame(a, b, 0)
-	require.True(t, games.AddEdge(a.Info.ID, b.Info.ID, g))
+	serverGame(t, "ann", "bob")
 
 	bob.CloseNow()
+	assert.Equal(t, []string{"ann"}, names(t, ann))
 
 	var msg protocol.Envelope
 	require.NoError(t, protocol.Read(context.Background(), ann, &msg))
@@ -205,7 +217,73 @@ func TestServerEndsGamesOfLeaver(t *testing.T) {
 	var over protocol.GameOver
 	require.NoError(t, json.Unmarshal(msg.Payload, &over))
 	assert.Equal(t, "opponent left", over.Reason)
+	assert.Equal(t, "white", over.Winner)
+}
+
+func TestServerKeepsChallengeOnReturn(t *testing.T) {
+	reset(t)
+	srv := serve(t)
+	cert := identity(t)
+
+	ann := join(t, srv, "ann")
+	names(t, ann)
+	bob, _ := joinAs(t, srv, cert, "bob")
+	names(t, ann)
+	names(t, bob)
+
+	send := request(t, protocol.ChallengeMessageType, 1, protocol.ChallengeRequest{ID: idOf(t, "bob"), Limit: time.Minute})
+	require.NoError(t, protocol.Write(context.Background(), ann, send))
+
+	var msg protocol.Envelope
+	require.NoError(t, protocol.Read(context.Background(), bob, &msg))
+	require.Equal(t, protocol.ChallengeMessageType, msg.Type)
+	require.NoError(t, protocol.Read(context.Background(), ann, &msg))
+	require.Equal(t, protocol.ChallengeMessageType, msg.Type)
+
+	bob.CloseNow()
 	assert.Equal(t, []string{"ann"}, names(t, ann))
+
+	again, err := dialAs(t, srv, &cert)
+	require.NoError(t, err)
+	resp := signIn(t, again, "bob")
+
+	require.Len(t, resp.Challenges, 1)
+	assert.Equal(t, "ann", resp.Challenges[0].User.Name)
+	assert.False(t, resp.Challenges[0].Sent)
+	assert.Equal(t, time.Minute, resp.Challenges[0].Limit)
+	assert.Equal(t, []string{"ann", "bob"}, names(t, ann), "no rejection first")
+}
+
+func TestServerResumesGameOnReturn(t *testing.T) {
+	reset(t)
+	srv := serve(t)
+	cert := identity(t)
+
+	ann := join(t, srv, "ann")
+	names(t, ann)
+	bob, _ := joinAs(t, srv, cert, "bob")
+	names(t, ann)
+	names(t, bob)
+
+	g := serverGame(t, "ann", "bob")
+	a, _ := store.Get(idOf(t, "ann"))
+	_, err := g.play(a, mv("e2", "e4"))
+	require.NoError(t, err)
+
+	bob.CloseNow()
+	assert.Equal(t, []string{"ann"}, names(t, ann))
+
+	again, err := dialAs(t, srv, &cert)
+	require.NoError(t, err)
+	resp := signIn(t, again, "bob")
+
+	require.Len(t, resp.Games, 1)
+	assert.Equal(t, "ann", resp.Games[0].Opponent.Name)
+	assert.Equal(t, "black", resp.Games[0].Side)
+	assert.Equal(t, []protocol.Ply{protocol.Ply(mv("e2", "e4"))}, resp.Games[0].Moves)
+
+	assert.Equal(t, []string{"ann", "bob"}, names(t, ann), "no game over first")
+	assert.False(t, g.ended)
 }
 
 // idOf finds a registered user by name.

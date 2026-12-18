@@ -12,8 +12,8 @@ import (
 	"github.com/jamieyoung5/litolchess/protocol"
 )
 
-// pair is a game between ann, white, and bob, black.
-func pair(t *testing.T, limit time.Duration) (*tester, *tester, *Game) {
+// match is a game between ann, white, and bob, black.
+func match(t *testing.T, limit time.Duration) (*tester, *tester, *Game) {
 	t.Helper()
 
 	reset(t)
@@ -38,20 +38,25 @@ func TestNewGame(t *testing.T) {
 	ann := newTester(t, "ann")
 	bob := newTester(t, "bob")
 
-	untimed := newGame(ann.User, bob.User, 0)
-	defer untimed.finish()
+	untimed := newGame(ann.Info, bob.Info, 0)
+	require.True(t, untimed.add())
 	assert.Nil(t, untimed.timer)
 	assert.Nil(t, untimed.clock())
 	assert.Equal(t, chess.White, untimed.pos.Turn())
+	untimed.finish()
 
-	timed := newGame(ann.User, bob.User, time.Minute)
+	timed := newGame(ann.Info, bob.Info, time.Minute)
+	assert.Nil(t, timed.timer, "the clock starts once it's added")
+	require.True(t, timed.add())
 	defer timed.finish()
 	assert.NotNil(t, timed.timer)
 	assert.Equal(t, &protocol.Clock{White: time.Minute, Black: time.Minute}, timed.clock())
+
+	assert.False(t, newGame(bob.Info, ann.Info, 0).add(), "already playing each other")
 }
 
 func TestSideAndOpponent(t *testing.T) {
-	ann, bob, g := pair(t, 0)
+	ann, bob, g := match(t, 0)
 	cat := newTester(t, "cat")
 
 	side, ok := g.side(ann.User)
@@ -65,12 +70,12 @@ func TestSideAndOpponent(t *testing.T) {
 	_, ok = g.side(cat.User)
 	assert.False(t, ok)
 
-	assert.Same(t, bob.User, g.opponent(ann.User))
-	assert.Same(t, ann.User, g.opponent(bob.User))
+	assert.Equal(t, bob.Info, g.opponent(ann.Info.ID))
+	assert.Equal(t, ann.Info, g.opponent(bob.Info.ID))
 }
 
 func TestPlay(t *testing.T) {
-	ann, bob, g := pair(t, 0)
+	ann, bob, g := match(t, 0)
 
 	tn := mustPlay(t, g, ann, mv("e2", "e4"))
 	assert.Empty(t, tn.reason)
@@ -82,7 +87,7 @@ func TestPlay(t *testing.T) {
 }
 
 func TestPlayRefused(t *testing.T) {
-	ann, bob, g := pair(t, 0)
+	ann, bob, g := match(t, 0)
 	cat := newTester(t, "cat")
 
 	_, err := g.play(cat.User, mv("e2", "e4"))
@@ -100,7 +105,7 @@ func TestPlayRefused(t *testing.T) {
 }
 
 func TestPlayToMate(t *testing.T) {
-	ann, bob, g := pair(t, 0)
+	ann, bob, g := match(t, 0)
 	mustPlay(t, g, ann, mv("f2", "f3"))
 	mustPlay(t, g, bob, mv("e7", "e5"))
 	mustPlay(t, g, ann, mv("g2", "g4"))
@@ -115,7 +120,7 @@ func TestPlayToMate(t *testing.T) {
 }
 
 func TestPlayOutOfTime(t *testing.T) {
-	ann, _, g := pair(t, time.Hour)
+	ann, _, g := match(t, time.Hour)
 	g.whiteLeft = time.Millisecond
 	g.since = time.Now().Add(-time.Second)
 
@@ -129,7 +134,7 @@ func TestPlayOutOfTime(t *testing.T) {
 }
 
 func TestPlaySpendsTime(t *testing.T) {
-	ann, _, g := pair(t, time.Hour)
+	ann, _, g := match(t, time.Hour)
 	g.since = time.Now().Add(-time.Minute)
 
 	mustPlay(t, g, ann, mv("e2", "e4"))
@@ -139,7 +144,7 @@ func TestPlaySpendsTime(t *testing.T) {
 }
 
 func TestMoveDeclinesDraw(t *testing.T) {
-	ann, bob, g := pair(t, 0)
+	ann, bob, g := match(t, 0)
 
 	_, err := g.draw(ann.User)
 	require.NoError(t, err)
@@ -151,7 +156,7 @@ func TestMoveDeclinesDraw(t *testing.T) {
 }
 
 func TestMoveClearsTakeback(t *testing.T) {
-	ann, bob, g := pair(t, 0)
+	ann, bob, g := match(t, 0)
 	mustPlay(t, g, ann, mv("e2", "e4"))
 
 	_, err := g.takeBack(ann.User)
@@ -163,7 +168,7 @@ func TestMoveClearsTakeback(t *testing.T) {
 }
 
 func TestDraw(t *testing.T) {
-	ann, bob, g := pair(t, 0)
+	ann, bob, g := match(t, 0)
 
 	agreed, err := g.draw(ann.User)
 	require.NoError(t, err)
@@ -179,7 +184,7 @@ func TestDraw(t *testing.T) {
 }
 
 func TestDrawRefused(t *testing.T) {
-	_, _, g := pair(t, 0)
+	_, _, g := match(t, 0)
 	cat := newTester(t, "cat")
 
 	_, err := g.draw(cat.User)
@@ -187,7 +192,7 @@ func TestDrawRefused(t *testing.T) {
 }
 
 func TestTakeBackOwnMove(t *testing.T) {
-	ann, bob, g := pair(t, 0)
+	ann, bob, g := match(t, 0)
 	mustPlay(t, g, ann, mv("e2", "e4"))
 
 	n, err := g.takeBack(ann.User)
@@ -205,7 +210,7 @@ func TestTakeBackOwnMove(t *testing.T) {
 }
 
 func TestTakeBackPastReply(t *testing.T) {
-	ann, bob, g := pair(t, 0)
+	ann, bob, g := match(t, 0)
 	mustPlay(t, g, ann, mv("e2", "e4"))
 	mustPlay(t, g, bob, mv("e7", "e5"))
 
@@ -221,7 +226,7 @@ func TestTakeBackPastReply(t *testing.T) {
 }
 
 func TestTakeBackNothing(t *testing.T) {
-	ann, bob, g := pair(t, 0)
+	ann, bob, g := match(t, 0)
 
 	_, err := g.takeBack(ann.User)
 	assert.ErrorIs(t, err, errNoTakeback)
@@ -232,7 +237,7 @@ func TestTakeBackNothing(t *testing.T) {
 }
 
 func TestTakeBackClearsDraw(t *testing.T) {
-	ann, bob, g := pair(t, 0)
+	ann, bob, g := match(t, 0)
 	mustPlay(t, g, ann, mv("e2", "e4"))
 	_, err := g.draw(ann.User)
 	require.NoError(t, err)
@@ -246,7 +251,7 @@ func TestTakeBackClearsDraw(t *testing.T) {
 }
 
 func TestTakeBackKeepsTimeSpent(t *testing.T) {
-	ann, bob, g := pair(t, time.Hour)
+	ann, bob, g := match(t, time.Hour)
 	mustPlay(t, g, ann, mv("e2", "e4"))
 	_, err := g.takeBack(ann.User)
 	require.NoError(t, err)
@@ -259,7 +264,7 @@ func TestTakeBackKeepsTimeSpent(t *testing.T) {
 }
 
 func TestUndoes(t *testing.T) {
-	ann, bob, g := pair(t, 0)
+	ann, bob, g := match(t, 0)
 	assert.Zero(t, g.undoes(chess.White))
 	assert.Zero(t, g.undoes(chess.Black))
 
@@ -273,11 +278,11 @@ func TestUndoes(t *testing.T) {
 }
 
 func TestSpend(t *testing.T) {
-	_, _, untimed := pair(t, 0)
+	_, _, untimed := match(t, 0)
 	untimed.since = time.Now().Add(-time.Hour)
 	assert.True(t, untimed.spend(chess.White))
 
-	_, _, g := pair(t, time.Minute)
+	_, _, g := match(t, time.Minute)
 	g.since = time.Now().Add(-10 * time.Second)
 	assert.True(t, g.spend(chess.Black))
 	assert.InDelta(t, 50*time.Second, g.blackLeft, float64(time.Second))
@@ -289,7 +294,7 @@ func TestSpend(t *testing.T) {
 }
 
 func TestFlagEndsGame(t *testing.T) {
-	ann, bob, g := pair(t, 50*time.Millisecond)
+	ann, bob, g := match(t, 50*time.Millisecond)
 
 	for _, u := range []*tester{ann, bob} {
 		over := expect[protocol.GameOver](t, u, protocol.GameOverMessageType, 0)
@@ -303,7 +308,7 @@ func TestFlagEndsGame(t *testing.T) {
 }
 
 func TestFlagEarlyRearms(t *testing.T) {
-	ann, bob, g := pair(t, time.Hour)
+	ann, bob, g := match(t, time.Hour)
 
 	g.flag()
 
@@ -313,7 +318,7 @@ func TestFlagEarlyRearms(t *testing.T) {
 }
 
 func TestFlagAfterEnd(t *testing.T) {
-	ann, bob, g := pair(t, time.Hour)
+	ann, bob, g := match(t, time.Hour)
 	g.finish()
 	g.blackLeft, g.whiteLeft = 0, 0
 
@@ -324,16 +329,19 @@ func TestFlagAfterEnd(t *testing.T) {
 }
 
 func TestFinish(t *testing.T) {
-	_, _, g := pair(t, time.Hour)
+	_, _, g := match(t, time.Hour)
 
-	g.finish()
+	assert.True(t, g.finish())
+	assert.False(t, g.finish(), "only once")
 
 	assert.True(t, g.ended)
 	assert.False(t, g.timer.Stop(), "already stopped")
+	_, ok := games.Edge(g.white.ID, g.black.ID)
+	assert.False(t, ok)
 }
 
 func TestMoveHandler(t *testing.T) {
-	ann, bob, _ := pair(t, 0)
+	ann, bob, _ := match(t, 0)
 
 	msg := request(t, protocol.MoveMessageType, 5, protocol.Move{UserID: bob.Info.ID, Move: protocol.Ply(mv("e2", "e4"))})
 	assert.False(t, ann.handle(context.Background(), msg))
@@ -346,7 +354,7 @@ func TestMoveHandler(t *testing.T) {
 }
 
 func TestMoveHandlerSendsClock(t *testing.T) {
-	ann, bob, _ := pair(t, time.Minute)
+	ann, bob, _ := match(t, time.Minute)
 
 	msg := request(t, protocol.MoveMessageType, 5, protocol.Move{UserID: bob.Info.ID, Move: protocol.Ply(mv("e2", "e4"))})
 	ann.handle(context.Background(), msg)
@@ -361,7 +369,7 @@ func TestMoveHandlerSendsClock(t *testing.T) {
 }
 
 func TestMoveHandlerRefused(t *testing.T) {
-	ann, bob, _ := pair(t, 0)
+	ann, bob, _ := match(t, 0)
 	cat := newTester(t, "cat")
 
 	ann.handle(context.Background(), request(t, protocol.MoveMessageType, 5, protocol.Move{UserID: bob.Info.ID, Move: protocol.Ply(mv("e2", "e5"))}))
@@ -377,7 +385,7 @@ func TestMoveHandlerRefused(t *testing.T) {
 }
 
 func TestMoveHandlerEndsGame(t *testing.T) {
-	ann, bob, g := pair(t, 0)
+	ann, bob, g := match(t, 0)
 	mustPlay(t, g, ann, mv("f2", "f3"))
 	mustPlay(t, g, bob, mv("e7", "e5"))
 	mustPlay(t, g, ann, mv("g2", "g4"))
@@ -397,7 +405,7 @@ func TestMoveHandlerEndsGame(t *testing.T) {
 }
 
 func TestMoveHandlerOutOfTime(t *testing.T) {
-	ann, bob, g := pair(t, time.Hour)
+	ann, bob, g := match(t, time.Hour)
 	g.mu.Lock()
 	g.whiteLeft = time.Millisecond
 	g.since = time.Now().Add(-time.Second)
@@ -412,7 +420,7 @@ func TestMoveHandlerOutOfTime(t *testing.T) {
 }
 
 func TestResignHandler(t *testing.T) {
-	ann, bob, _ := pair(t, 0)
+	ann, bob, _ := match(t, 0)
 
 	assert.False(t, bob.handle(context.Background(), request(t, protocol.ResignMessageType, 5, protocol.Resign{UserID: ann.Info.ID})))
 
@@ -427,7 +435,7 @@ func TestResignHandler(t *testing.T) {
 }
 
 func TestResignHandlerRefused(t *testing.T) {
-	ann, _, _ := pair(t, 0)
+	ann, _, _ := match(t, 0)
 	cat := newTester(t, "cat")
 
 	ann.handle(context.Background(), request(t, protocol.ResignMessageType, 5, protocol.Resign{UserID: cat.Info.ID}))
@@ -435,7 +443,7 @@ func TestResignHandlerRefused(t *testing.T) {
 }
 
 func TestDrawHandler(t *testing.T) {
-	ann, bob, _ := pair(t, 0)
+	ann, bob, _ := match(t, 0)
 
 	assert.False(t, ann.handle(context.Background(), request(t, protocol.DrawMessageType, 5, protocol.Draw{UserID: bob.Info.ID})))
 
@@ -454,16 +462,16 @@ func TestDrawHandler(t *testing.T) {
 }
 
 func TestDrawHandlerRefused(t *testing.T) {
-	ann, bob, g := pair(t, 0)
+	ann, bob, g := match(t, 0)
 	g.finish()
 
 	ann.handle(context.Background(), request(t, protocol.DrawMessageType, 5, protocol.Draw{UserID: bob.Info.ID}))
-	expectError(t, ann, 5, protocol.InvalidPayload, "game is over")
+	expectError(t, ann, 5, protocol.InvalidPayload, "no game with that user")
 	bob.quiet(t)
 }
 
 func TestTakebackHandler(t *testing.T) {
-	ann, bob, g := pair(t, 0)
+	ann, bob, g := match(t, 0)
 	mustPlay(t, g, ann, mv("e2", "e4"))
 
 	assert.False(t, ann.handle(context.Background(), request(t, protocol.TakebackMessageType, 5, protocol.Takeback{UserID: bob.Info.ID})))
@@ -482,7 +490,7 @@ func TestTakebackHandler(t *testing.T) {
 }
 
 func TestTakebackHandlerRefused(t *testing.T) {
-	ann, bob, _ := pair(t, 0)
+	ann, bob, _ := match(t, 0)
 
 	ann.handle(context.Background(), request(t, protocol.TakebackMessageType, 5, protocol.Takeback{UserID: bob.Info.ID}))
 	expectError(t, ann, 5, protocol.InvalidPayload, "nothing to take back")
@@ -490,43 +498,15 @@ func TestTakebackHandlerRefused(t *testing.T) {
 }
 
 func TestEndGameOnce(t *testing.T) {
-	ann, bob, g := pair(t, 0)
+	ann, bob, g := match(t, 0)
 
-	endGame(context.Background(), ann.User, bob.User, "draw agreed", 0)
-	endGame(context.Background(), bob.User, ann.User, "white resigns", chess.Black)
+	endGame(context.Background(), g, "draw agreed", 0)
+	endGame(context.Background(), g, "white resigns", chess.Black)
 
 	for _, u := range []*tester{ann, bob} {
 		over := expect[protocol.GameOver](t, u, protocol.GameOverMessageType, 0)
 		assert.Equal(t, "draw agreed", over.Reason)
 		u.quiet(t)
 	}
-	assert.True(t, g.ended)
-}
-
-func TestDropGames(t *testing.T) {
-	ann, bob, g := pair(t, 0)
-	cat := newTester(t, "cat")
-	other := startPlaying(t, cat, ann, 0)
-
-	dropGames(ann.Info.ID)
-
-	over := expect[protocol.GameOver](t, bob, protocol.GameOverMessageType, 0)
-	assert.Equal(t, protocol.GameOver{UserID: ann.Info.ID, Reason: "opponent left", Winner: "black"}, over)
-
-	over = expect[protocol.GameOver](t, cat, protocol.GameOverMessageType, 0)
-	assert.Equal(t, protocol.GameOver{UserID: ann.Info.ID, Reason: "opponent left", Winner: "white"}, over)
-
-	ann.quiet(t)
-	assert.True(t, g.ended)
-	assert.True(t, other.ended)
-	assert.Empty(t, games.Edges(ann.Info.ID))
-}
-
-func TestDropGamesFullQueue(t *testing.T) {
-	ann, bob, g := pair(t, 0)
-	bob.User.queue = make(chan any)
-
-	dropGames(ann.Info.ID)
-
 	assert.True(t, g.ended)
 }

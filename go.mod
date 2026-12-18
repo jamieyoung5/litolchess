@@ -6,7 +6,7 @@ toolchain go1.27.4
 
 require (
 	github.com/coder/websocket v1.8.15
-	github.com/jamieyoung5/gostrc v1.3.3
+	github.com/jamieyoung5/gostrc v1.3.5-0.20261218095342-18a891ccba64
 	github.com/jamieyoung5/stgui v1.1.10
 	github.com/stretchr/testify v1.11.1
 	go.uber.org/zap v1.28.0
