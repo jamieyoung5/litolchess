@@ -418,15 +418,18 @@ func TestSetOnlineForgetsLeavers(t *testing.T) {
 
 	h.setOnline(nil)
 
-	assert.Empty(t, h.sent)
-	assert.False(t, board.over, "the server says when their games end")
-	assert.Contains(t, h.players.Render(), "ann (away)")
+	assert.Contains(t, h.sent, bob.ID, "the server says when challenges end")
+	assert.False(t, board.over, "the server says when games end")
+	rendered := h.players.Render()
+	assert.Contains(t, rendered, "ann (away)")
+	assert.Contains(t, rendered, "bob (away)")
+	assert.Contains(t, rendered, "challenged")
 }
 
 func TestResume(t *testing.T) {
 	h := newHarness(t, bob)
 
-	h.resume([]protocol.Game{
+	h.resume(protocol.RegisterResponse{Games: []protocol.Game{
 		{
 			Opponent: ann,
 			Side:     "black",
@@ -437,7 +440,7 @@ func TestResume(t *testing.T) {
 		},
 		{Opponent: bob, Side: "white"},
 		{Opponent: protocol.UserInfo{ID: uuid.New()}, Side: "nobody"},
-	})
+	}})
 
 	require.Len(t, h.games, 2)
 	board := h.games[ann.ID]
@@ -451,6 +454,31 @@ func TestResume(t *testing.T) {
 	assert.Equal(t, "vs ann, 5 min   game 1 of 2", board.online.header.Text)
 	assert.Contains(t, h.players.Render(), "ann (away)")
 	assert.Equal(t, "you have 2 games in progress", h.status.Text)
+}
+
+func TestResumeChallenges(t *testing.T) {
+	h := newHarness(t, bob)
+	cat := protocol.UserInfo{ID: uuid.New(), Name: "cat"}
+
+	h.resume(protocol.RegisterResponse{Challenges: []protocol.Challenge{
+		{User: ann, Limit: 3 * time.Minute},
+		{User: bob, Sent: true},
+		{User: cat},
+	}})
+
+	assert.Equal(t, map[uuid.UUID]time.Duration{ann.ID: 3 * time.Minute, cat.ID: 0}, h.received)
+	assert.Equal(t, map[uuid.UUID]time.Duration{bob.ID: 0}, h.sent)
+	assert.Equal(t, []uuid.UUID{ann.ID, cat.ID}, h.away())
+	assert.Equal(t, "you have 2 challenges to answer", h.status.Text)
+
+	rendered := h.players.Render()
+	assert.Contains(t, rendered, "ann (away)")
+	assert.Contains(t, rendered, "accept")
+}
+
+func TestPlural(t *testing.T) {
+	assert.Equal(t, "a game", plural(1, "game"))
+	assert.Equal(t, "3 challenges", plural(3, "challenge"))
 }
 
 func TestHeaders(t *testing.T) {

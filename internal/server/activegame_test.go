@@ -39,15 +39,20 @@ func TestNewGame(t *testing.T) {
 	bob := newTester(t, "bob")
 
 	untimed := newGame(ann.Info, bob.Info, 0)
-	defer untimed.finish()
+	require.True(t, untimed.add())
 	assert.Nil(t, untimed.timer)
 	assert.Nil(t, untimed.clock())
 	assert.Equal(t, chess.White, untimed.pos.Turn())
+	untimed.finish()
 
 	timed := newGame(ann.Info, bob.Info, time.Minute)
+	assert.Nil(t, timed.timer, "the clock starts once it's added")
+	require.True(t, timed.add())
 	defer timed.finish()
 	assert.NotNil(t, timed.timer)
 	assert.Equal(t, &protocol.Clock{White: time.Minute, Black: time.Minute}, timed.clock())
+
+	assert.False(t, newGame(bob.Info, ann.Info, 0).add(), "already playing each other")
 }
 
 func TestSideAndOpponent(t *testing.T) {
@@ -297,7 +302,7 @@ func TestFlagEndsGame(t *testing.T) {
 		assert.Equal(t, "black", over.Winner)
 	}
 
-	_, ok := games.Get(pairOf(ann.Info.ID, bob.Info.ID))
+	_, ok := games.Edge(ann.Info.ID, bob.Info.ID)
 	assert.False(t, ok)
 	assert.True(t, g.ended)
 }
@@ -331,7 +336,7 @@ func TestFinish(t *testing.T) {
 
 	assert.True(t, g.ended)
 	assert.False(t, g.timer.Stop(), "already stopped")
-	_, ok := games.Get(g.key())
+	_, ok := games.Edge(g.white.ID, g.black.ID)
 	assert.False(t, ok)
 }
 
@@ -395,7 +400,7 @@ func TestMoveHandlerEndsGame(t *testing.T) {
 		assert.Equal(t, "black", over.Winner)
 	}
 
-	_, ok := games.Get(pairOf(ann.Info.ID, bob.Info.ID))
+	_, ok := games.Edge(ann.Info.ID, bob.Info.ID)
 	assert.False(t, ok)
 }
 
@@ -425,7 +430,7 @@ func TestResignHandler(t *testing.T) {
 	over = expect[protocol.GameOver](t, bob, protocol.GameOverMessageType, 0)
 	assert.Equal(t, protocol.GameOver{UserID: ann.Info.ID, Reason: "black resigns", Winner: "white"}, over)
 
-	_, ok := games.Get(pairOf(ann.Info.ID, bob.Info.ID))
+	_, ok := games.Edge(ann.Info.ID, bob.Info.ID)
 	assert.False(t, ok)
 }
 

@@ -62,10 +62,20 @@ type RegisterRequest struct {
 	ClientVersion string `json:"client_version"`
 }
 
-// RegisterResponse welcomes a user. Games are the games they're still in.
+// RegisterResponse welcomes a user. Games and Challenges are the games
+// they're still in and the challenges still waiting on them or someone else.
 type RegisterResponse struct {
-	ID    string `json:"id"`
-	Games []Game `json:"games,omitempty"`
+	ID         string      `json:"id"`
+	Games      []Game      `json:"games,omitempty"`
+	Challenges []Challenge `json:"challenges,omitempty"`
+}
+
+// Challenge is a challenge waiting for an answer, between the user and User.
+// Sent is whether the user made it.
+type Challenge struct {
+	User  UserInfo      `json:"user"`
+	Sent  bool          `json:"sent,omitempty"`
+	Limit time.Duration `json:"limit,omitempty"`
 }
 
 // Game is a game in progress against Opponent, played as Side. Moves are the

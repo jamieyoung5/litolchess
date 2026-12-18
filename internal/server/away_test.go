@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -16,13 +17,17 @@ import (
 
 func TestPersistRestoresGames(t *testing.T) {
 	reset(t)
-	path := filepath.Join(t.TempDir(), "games.log")
-	saved, err := Persist(path)
+	dir := t.TempDir()
+	saved, err := Persist(dir)
 	require.NoError(t, err)
 
 	ann := newTester(t, "ann")
 	bob := newTester(t, "bob")
 	cat := newTester(t, "cat")
+	dan := newTester(t, "dan")
+	challenge(t, cat, dan, 5*time.Minute)
+	challenge(t, dan, bob, 0)
+	settle(t, bob, dan, false)
 	g := startPlaying(t, ann, bob, time.Hour)
 	mustPlay(t, g, ann, mv("e2", "e4"))
 	mustPlay(t, g, bob, mv("e7", "e5"))
@@ -32,12 +37,17 @@ func TestPersistRestoresGames(t *testing.T) {
 	require.NoError(t, saved.Close())
 
 	reset(t)
-	saved, err = Persist(path)
+	saved, err = Persist(dir)
 	require.NoError(t, err)
 	defer saved.Close()
 
-	assert.Equal(t, 1, games.Len(), "finished games are gone")
-	restored, ok := games.Get(pairOf(ann.Info.ID, bob.Info.ID))
+	assert.Equal(t, 1, edges(challenges.All()), "answered challenges are gone")
+	c, ok := challenges.Edge(cat.Info.ID, dan.Info.ID)
+	require.True(t, ok)
+	assert.Equal(t, &Challenge{From: cat.Info, To: dan.Info, Limit: 5 * time.Minute}, c)
+
+	assert.Equal(t, 1, edges(games.All()), "finished games are gone")
+	restored, ok := games.Edge(ann.Info.ID, bob.Info.ID)
 	require.True(t, ok)
 	t.Cleanup(func() { restored.finish() })
 
@@ -50,19 +60,31 @@ func TestPersistRestoresGames(t *testing.T) {
 	assert.InDelta(t, time.Hour, restored.whiteLeft, float64(time.Second))
 	assert.NotNil(t, restored.timer, "the clock runs again")
 
-	awayMu.Lock()
-	assert.Contains(t, away, ann.Info.ID)
-	assert.Contains(t, away, bob.Info.ID)
-	awayMu.Unlock()
+	for _, u := range []*tester{ann, bob, cat, dan} {
+		assert.True(t, isAway(u.Info.ID), u.Info.Name)
+	}
 }
 
-func TestPersistBadPath(t *testing.T) {
+func TestPersistUnreadable(t *testing.T) {
+	for _, name := range []string{"games.log", "challenges.log"} {
+		reset(t)
+		dir := t.TempDir()
+		require.NoError(t, os.Mkdir(filepath.Join(dir, name), 0o700))
+
+		_, err := Persist(dir)
+
+		assert.ErrorContains(t, err, "failed to load", name)
+	}
+}
+
+func TestPersistNoDirectory(t *testing.T) {
 	reset(t)
-	dir := t.TempDir()
+	file := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
 
-	_, err := Persist(dir)
+	_, err := Persist(filepath.Join(file, "data"))
 
-	assert.ErrorContains(t, err, "failed to load games")
+	assert.ErrorContains(t, err, "failed to create data directory")
 }
 
 func TestUnmarshalIllegalGame(t *testing.T) {
@@ -107,7 +129,23 @@ func TestAbandon(t *testing.T) {
 	ann.quiet(t)
 	assert.True(t, g.ended)
 	assert.True(t, other.ended)
-	assert.Zero(t, games.Len())
+	assert.Zero(t, edges(games.All()))
+}
+
+func TestAbandonDropsChallenges(t *testing.T) {
+	reset(t)
+	ann := newTester(t, "ann")
+	bob := newTester(t, "bob")
+	challenge(t, ann, bob, 0)
+	ann.next(t)
+	bob.next(t)
+	store.Remove(ann.Info.ID)
+
+	abandon(ann.Info.ID)
+
+	notice := expect[protocol.ChallengeResponse](t, bob, protocol.ChallengeMessageType, 0)
+	assert.Equal(t, protocol.RejectedUnavailable, notice.Context)
+	assert.Zero(t, edges(challenges.All()))
 }
 
 func TestAbandonBothGone(t *testing.T) {
@@ -118,7 +156,7 @@ func TestAbandonBothGone(t *testing.T) {
 	abandon(ann.Info.ID)
 
 	assert.True(t, g.ended)
-	assert.Zero(t, games.Len())
+	assert.Zero(t, edges(games.All()))
 	bob.quiet(t)
 }
 

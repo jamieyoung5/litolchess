@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -22,34 +23,56 @@ var (
 	away = make(map[uuid.UUID]*time.Timer)
 )
 
-// Persist loads the games saved at path and saves every change to them from
-// then on. Closing it saves the last changes.
+// Persist loads the games and challenges saved in dir and saves every change
+// to them from then on. Closing it saves the last changes.
 //
 // Every player starts out gone, so a player who doesn't come back within
-// graceFor forfeits.
-func Persist(path string) (io.Closer, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+// graceFor forfeits their games and loses their challenges.
+func Persist(dir string) (io.Closer, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("failed to create data directory: %v", err)
 	}
 
-	log, err := persist.Open(path, games, persist.WithPerm(0o600))
+	gamesLog, err := persist.Open(filepath.Join(dir, "games.log"), games, persist.WithPerm(0o600))
 	if err != nil {
 		return nil, fmt.Errorf("failed to load games: %v", err)
 	}
 
-	for _, g := range games.Values() {
+	challengesLog, err := persist.Open(filepath.Join(dir, "challenges.log"), challenges, persist.WithPerm(0o600))
+	if err != nil {
+		_ = gamesLog.Close()
+		return nil, fmt.Errorf("failed to load challenges: %v", err)
+	}
+
+	for players, g := range games.All() {
 		g.mu.Lock()
 		g.start()
 		g.mu.Unlock()
 
-		gone(g.white.ID)
-		gone(g.black.ID)
+		gone(players.From)
+		gone(players.To)
+	}
+	for players := range challenges.All() {
+		gone(players.From)
+		gone(players.To)
 	}
 
-	return log, nil
+	return logs{gamesLog, challengesLog}, nil
 }
 
-// gone gives the player with id graceFor to come back to their games.
+type logs []io.Closer
+
+func (ls logs) Close() error {
+	var errs []error
+	for _, l := range ls {
+		errs = append(errs, l.Close())
+	}
+
+	return errors.Join(errs...)
+}
+
+// gone gives the player with id graceFor to come back to their games and
+// challenges.
 func gone(id uuid.UUID) {
 	awayMu.Lock()
 	defer awayMu.Unlock()
@@ -58,6 +81,16 @@ func gone(id uuid.UUID) {
 		t.Stop()
 	}
 	away[id] = time.AfterFunc(graceFor, func() { abandon(id) })
+}
+
+// isAway reports whether the player with id has gone but still has time to
+// come back.
+func isAway(id uuid.UUID) bool {
+	awayMu.Lock()
+	defer awayMu.Unlock()
+
+	_, ok := away[id]
+	return ok
 }
 
 // back stops the player with id forfeiting.
@@ -71,8 +104,8 @@ func back(id uuid.UUID) {
 	}
 }
 
-// abandon ends the games of a player who didn't come back. Their opponents
-// win, unless they're gone too, when the game is dropped.
+// abandon ends the games and challenges of a player who didn't come back.
+// Their opponents win, unless they're gone too, when the game is dropped.
 func abandon(id uuid.UUID) {
 	back(id)
 	if _, ok := store.Get(id); ok {
@@ -89,4 +122,6 @@ func abandon(id uuid.UUID) {
 		side, _ := g.sideOf(stayed)
 		endGame(context.Background(), g, "opponent left", side)
 	}
+
+	dropChallenges(id)
 }

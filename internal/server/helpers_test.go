@@ -3,12 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"iter"
 	"testing"
 	"time"
 	"uuid"
 
 	"github.com/jamieyoung5/gostrc"
-	"github.com/jamieyoung5/gostrc/cache"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -25,9 +25,15 @@ const wait = time.Second
 func reset(t *testing.T) {
 	t.Helper()
 
-	store = cache.NewSimple[uuid.UUID, *User]()
-	challenges = gostrc.NewDiGraph[uuid.UUID, *Challenge]()
-	games = cache.NewSimple[pair, *Game]()
+	// Emptied rather than replaced, since a grace timer from an earlier test
+	// may still be using them.
+	store.RemoveAll()
+	for k := range challenges.All() {
+		challenges.RemoveEdge(k.From, k.To)
+	}
+	for k := range games.All() {
+		games.RemoveEdge(k.From, k.To)
+	}
 
 	awayMu.Lock()
 	for _, timer := range away {
@@ -35,6 +41,16 @@ func reset(t *testing.T) {
 	}
 	away = make(map[uuid.UUID]*time.Timer)
 	awayMu.Unlock()
+}
+
+// edges counts the edges of a graph.
+func edges[E any](all iter.Seq2[gostrc.EdgeKey[uuid.UUID], E]) int {
+	n := 0
+	for range all {
+		n++
+	}
+
+	return n
 }
 
 // tester is a registered user whose messages land on queue.
@@ -125,7 +141,7 @@ func startPlaying(t *testing.T, white, black *tester, limit time.Duration) *Game
 	t.Helper()
 
 	g := newGame(white.Info, black.Info, limit)
-	require.True(t, games.SetIfAbsent(g.key(), g))
+	require.True(t, g.add())
 	t.Cleanup(func() { g.finish() })
 
 	return g

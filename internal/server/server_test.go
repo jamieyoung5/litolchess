@@ -188,7 +188,7 @@ func serverGame(t *testing.T, white, black string) *Game {
 	w, _ := store.Get(idOf(t, white))
 	b, _ := store.Get(idOf(t, black))
 	g := newGame(w.Info, b.Info, 0)
-	require.True(t, games.SetIfAbsent(g.key(), g))
+	require.True(t, g.add())
 	t.Cleanup(func() { g.finish() })
 
 	return g
@@ -218,6 +218,40 @@ func TestServerForfeitsLeaverAfterGrace(t *testing.T) {
 	require.NoError(t, json.Unmarshal(msg.Payload, &over))
 	assert.Equal(t, "opponent left", over.Reason)
 	assert.Equal(t, "white", over.Winner)
+}
+
+func TestServerKeepsChallengeOnReturn(t *testing.T) {
+	reset(t)
+	srv := serve(t)
+	cert := identity(t)
+
+	ann := join(t, srv, "ann")
+	names(t, ann)
+	bob, _ := joinAs(t, srv, cert, "bob")
+	names(t, ann)
+	names(t, bob)
+
+	send := request(t, protocol.ChallengeMessageType, 1, protocol.ChallengeRequest{ID: idOf(t, "bob"), Limit: time.Minute})
+	require.NoError(t, protocol.Write(context.Background(), ann, send))
+
+	var msg protocol.Envelope
+	require.NoError(t, protocol.Read(context.Background(), bob, &msg))
+	require.Equal(t, protocol.ChallengeMessageType, msg.Type)
+	require.NoError(t, protocol.Read(context.Background(), ann, &msg))
+	require.Equal(t, protocol.ChallengeMessageType, msg.Type)
+
+	bob.CloseNow()
+	assert.Equal(t, []string{"ann"}, names(t, ann))
+
+	again, err := dialAs(t, srv, &cert)
+	require.NoError(t, err)
+	resp := signIn(t, again, "bob")
+
+	require.Len(t, resp.Challenges, 1)
+	assert.Equal(t, "ann", resp.Challenges[0].User.Name)
+	assert.False(t, resp.Challenges[0].Sent)
+	assert.Equal(t, time.Minute, resp.Challenges[0].Limit)
+	assert.Equal(t, []string{"ann", "bob"}, names(t, ann), "no rejection first")
 }
 
 func TestServerResumesGameOnReturn(t *testing.T) {

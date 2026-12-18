@@ -1,39 +1,26 @@
 package server
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
 	"uuid"
 
-	"github.com/jamieyoung5/gostrc/cache"
+	"github.com/jamieyoung5/gostrc"
 
 	"github.com/jamieyoung5/litolchess/internal/chess"
 	"github.com/jamieyoung5/litolchess/protocol"
 )
 
-// games are the games being played, by the pair of players in them. A game
-// lasts until it ends, whether or not its players are connected.
-var games = cache.NewSimple[pair, *Game]()
-
-// pair is two players, in the same order whichever way round they're given.
-type pair struct {
-	A, B uuid.UUID
-}
-
-func pairOf(a, b uuid.UUID) pair {
-	if bytes.Compare(a[:], b[:]) > 0 {
-		a, b = b, a
-	}
-
-	return pair{a, b}
-}
+// games is a graph where nodes are user ids, and edges are the games between
+// them. A game lasts until it ends, whether or not its players are connected.
+var games = gostrc.NewGraph[uuid.UUID, *Game]()
 
 var (
 	errNotPlaying  = errors.New("not playing in this game")
@@ -93,11 +80,21 @@ func newGame(white, black protocol.UserInfo, limit time.Duration) *Game {
 		blackLeft: limit,
 	}
 
-	g.mu.Lock()
-	g.start()
-	g.mu.Unlock()
-
 	return g
+}
+
+// add puts a new game in games and starts its clock. It reports false if its
+// players are already playing each other.
+func (g *Game) add() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if !games.AddEdge(g.white.ID, g.black.ID, g) {
+		return false
+	}
+	g.start()
+
+	return true
 }
 
 // start runs the clock of the side to move from now. mu must be held.
@@ -106,14 +103,10 @@ func (g *Game) start() {
 	g.arm()
 }
 
-func (g *Game) key() pair {
-	return pairOf(g.white.ID, g.black.ID)
-}
-
 // save records the game as it is now. mu must be held.
 func (g *Game) save() {
 	if !g.ended {
-		games.Set(g.key(), g)
+		games.SetEdge(g.white.ID, g.black.ID, g)
 	}
 }
 
@@ -352,8 +345,8 @@ func (g *Game) flag() {
 	endGame(context.Background(), g, side.String()+" ran out of time", side.Other())
 }
 
-// finish stops the game for good and forgets it. It reports false if the game
-// had already finished.
+// finish stops a game that was added for good and forgets it. It reports false
+// if the game had already finished.
 func (g *Game) finish() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -366,7 +359,7 @@ func (g *Game) finish() bool {
 	if g.timer != nil {
 		g.timer.Stop()
 	}
-	games.RemoveIf(g.key(), func(other *Game) bool { return other == g })
+	games.RemoveEdge(g.white.ID, g.black.ID)
 
 	return true
 }
@@ -446,13 +439,7 @@ func (g *Game) resume(id uuid.UUID) protocol.Game {
 
 // gamesOf are the games the player with id is in, by opponent's name.
 func gamesOf(id uuid.UUID) []*Game {
-	var theirs []*Game
-	for _, g := range games.Values() {
-		if _, ok := g.sideOf(id); ok {
-			theirs = append(theirs, g)
-		}
-	}
-
+	theirs := slices.Collect(maps.Values(games.Edges(id)))
 	slices.SortFunc(theirs, func(a, b *Game) int {
 		return cmp.Compare(a.opponent(id).Name, b.opponent(id).Name)
 	})
@@ -551,7 +538,7 @@ func (u *User) game(ctx context.Context, msg protocol.Envelope, req any, with *u
 		return nil, u.refuse(ctx, msg.ID, protocol.MalformedPayload, err.Error()), false
 	}
 
-	game, ok = games.Get(pairOf(u.Info.ID, *with))
+	game, ok = games.Edge(u.Info.ID, *with)
 	if !ok {
 		return nil, u.refuse(ctx, msg.ID, protocol.InvalidPayload, "no game with that user"), false
 	}

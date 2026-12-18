@@ -26,7 +26,7 @@ func main() {
 	addr := flag.String("addr", ":8080", "address to listen on")
 	certPath := flag.String("cert", filepath.Join(dir, "cert.pem"), "TLS certificate, created with -key if neither exists")
 	keyPath := flag.String("key", filepath.Join(dir, "key.pem"), "TLS private key")
-	gamesPath := flag.String("games", filepath.Join(dir, "games.log"), "where games in progress are saved")
+	dataDir := flag.String("data", dir, "where games and challenges are saved")
 	flag.Parse()
 
 	log, err := zap.NewProduction()
@@ -40,13 +40,13 @@ func main() {
 		log.Fatal("certificate", zap.Error(err))
 	}
 
-	saved, err := server.Persist(*gamesPath)
+	saved, err := server.Persist(*dataDir)
 	if err != nil {
-		log.Fatal("games", zap.Error(err))
+		log.Fatal("data", zap.Error(err))
 	}
 	defer func() {
 		if err := saved.Close(); err != nil {
-			log.Error("saving games", zap.Error(err))
+			log.Error("saving data", zap.Error(err))
 		}
 	}()
 

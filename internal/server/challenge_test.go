@@ -163,7 +163,7 @@ func TestAcceptChallenge(t *testing.T) {
 
 	assert.ElementsMatch(t, []string{"white", "black"}, []string{reply.Side, notice.Side})
 
-	g, ok := games.Get(pairOf(ann.Info.ID, bob.Info.ID))
+	g, ok := games.Edge(ann.Info.ID, bob.Info.ID)
 	require.True(t, ok)
 	t.Cleanup(func() { g.finish() })
 
@@ -192,7 +192,7 @@ func TestRejectChallenge(t *testing.T) {
 
 	_, ok := challenges.Edge(ann.Info.ID, bob.Info.ID)
 	assert.False(t, ok)
-	_, ok = games.Get(pairOf(ann.Info.ID, bob.Info.ID))
+	_, ok = games.Edge(ann.Info.ID, bob.Info.ID)
 	assert.False(t, ok)
 }
 
@@ -256,7 +256,27 @@ func TestSettleMalformed(t *testing.T) {
 	expectError(t, ann, 9, protocol.MalformedPayload, "")
 }
 
-func TestSettleAfterChallengerLeft(t *testing.T) {
+func TestSettleWhileChallengerAway(t *testing.T) {
+	reset(t)
+	ann := newTester(t, "ann")
+	bob := newTester(t, "bob")
+	challenge(t, ann, bob, 0)
+	ann.next(t)
+	bob.next(t)
+	store.Remove(ann.Info.ID)
+	gone(ann.Info.ID)
+
+	settle(t, bob, ann, true)
+
+	reply := expect[protocol.ChallengeResponse](t, bob, protocol.ChallengeMessageType, 2)
+	assert.Equal(t, protocol.AcceptedChallengeStatus, reply.Status)
+	g, ok := games.Edge(ann.Info.ID, bob.Info.ID)
+	require.True(t, ok, "waiting for ann to come back")
+	t.Cleanup(func() { g.finish() })
+	assert.Equal(t, "ann", g.opponent(bob.Info.ID).Name)
+}
+
+func TestRejectWhileChallengerAway(t *testing.T) {
 	reset(t)
 	ann := newTester(t, "ann")
 	bob := newTester(t, "bob")
@@ -265,12 +285,22 @@ func TestSettleAfterChallengerLeft(t *testing.T) {
 	bob.next(t)
 	store.Remove(ann.Info.ID)
 
-	settle(t, bob, ann, true)
+	settle(t, bob, ann, false)
 
 	reply := expect[protocol.ChallengeResponse](t, bob, protocol.ChallengeMessageType, 2)
-	assert.Equal(t, protocol.RejectedUnavailable, reply.Context)
-	_, ok := games.Get(pairOf(ann.Info.ID, bob.Info.ID))
-	assert.False(t, ok)
+	assert.Equal(t, protocol.RejectedUser, reply.Context)
+	assert.Zero(t, edges(challenges.All()))
+}
+
+func TestChallengeKeepsNames(t *testing.T) {
+	reset(t)
+	ann := newTester(t, "ann")
+	bob := newTester(t, "bob")
+	challenge(t, ann, bob, 3*time.Minute)
+
+	c, ok := challenges.Edge(ann.Info.ID, bob.Info.ID)
+	require.True(t, ok)
+	assert.Equal(t, &Challenge{From: ann.Info, To: bob.Info, Limit: 3 * time.Minute}, c)
 }
 
 func TestStartGameAlreadyPlaying(t *testing.T) {
@@ -279,10 +309,10 @@ func TestStartGameAlreadyPlaying(t *testing.T) {
 	bob := newTester(t, "bob")
 	existing := startPlaying(t, ann, bob, 0)
 
-	resp := bob.startGame(context.Background(), ann.User, 0)
+	resp := bob.startGame(context.Background(), ann.Info, 0)
 
 	assert.Equal(t, protocol.RejectedUnavailable, resp.Context)
-	g, _ := games.Get(pairOf(ann.Info.ID, bob.Info.ID))
+	g, _ := games.Edge(ann.Info.ID, bob.Info.ID)
 	assert.Same(t, existing, g)
 	ann.quiet(t)
 }
@@ -293,11 +323,26 @@ func TestStartGameOtherLeft(t *testing.T) {
 	bob := newTester(t, "bob")
 	store.Remove(ann.Info.ID)
 
-	resp := bob.startGame(context.Background(), ann.User, 0)
+	resp := bob.startGame(context.Background(), ann.Info, 0)
 
 	assert.Equal(t, protocol.RejectedUnavailable, resp.Context)
-	_, ok := games.Get(pairOf(ann.Info.ID, bob.Info.ID))
+	_, ok := games.Edge(ann.Info.ID, bob.Info.ID)
 	assert.False(t, ok)
+}
+
+func TestStartGameOtherAway(t *testing.T) {
+	reset(t)
+	ann := newTester(t, "ann")
+	bob := newTester(t, "bob")
+	store.Remove(ann.Info.ID)
+	gone(ann.Info.ID)
+
+	resp := bob.startGame(context.Background(), ann.Info, 0)
+
+	assert.Equal(t, protocol.AcceptedChallengeStatus, resp.Status)
+	g, ok := games.Edge(ann.Info.ID, bob.Info.ID)
+	require.True(t, ok)
+	g.finish()
 }
 
 func TestStartGameNotifyFails(t *testing.T) {
@@ -306,10 +351,10 @@ func TestStartGameNotifyFails(t *testing.T) {
 	bob := newTester(t, "bob")
 	ann.User.queue = make(chan any)
 
-	resp := bob.startGame(cancelled(), ann.User, 0)
+	resp := bob.startGame(cancelled(), ann.Info, 0)
 
 	assert.Equal(t, protocol.RejectedUnavailable, resp.Context)
-	_, ok := games.Get(pairOf(ann.Info.ID, bob.Info.ID))
+	_, ok := games.Edge(ann.Info.ID, bob.Info.ID)
 	assert.False(t, ok)
 }
 
@@ -320,10 +365,10 @@ func TestStartGamePicksBothColours(t *testing.T) {
 
 	seen := map[string]bool{}
 	for range 64 {
-		resp := bob.startGame(context.Background(), ann.User, 0)
+		resp := bob.startGame(context.Background(), ann.Info, 0)
 		seen[resp.Side] = true
 
-		g, _ := games.Get(pairOf(ann.Info.ID, bob.Info.ID))
+		g, _ := games.Edge(ann.Info.ID, bob.Info.ID)
 		g.finish()
 		ann.next(t)
 	}
@@ -354,8 +399,7 @@ func TestDropChallenges(t *testing.T) {
 	dan.quiet(t)
 	ann.quiet(t)
 
-	assert.Empty(t, challenges.Out(ann.Info.ID))
-	assert.Empty(t, challenges.In(ann.Info.ID))
+	assert.Empty(t, challengesOf(ann.Info.ID))
 	_, ok := challenges.Edge(cat.Info.ID, dan.Info.ID)
 	assert.True(t, ok)
 }
@@ -372,7 +416,7 @@ func TestDropChallengesSkipsGoneAndFull(t *testing.T) {
 
 	dropChallenges(ann.Info.ID)
 
-	assert.Empty(t, challenges.Out(ann.Info.ID))
+	assert.Empty(t, challengesOf(ann.Info.ID))
 }
 
 func TestTell(t *testing.T) {

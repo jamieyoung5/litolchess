@@ -45,6 +45,13 @@ func register(ctx context.Context, u *User) error {
 	for _, g := range gamesOf(u.Info.ID) {
 		resp.Games = append(resp.Games, g.resume(u.Info.ID))
 	}
+	for _, c := range challengesOf(u.Info.ID) {
+		resp.Challenges = append(resp.Challenges, protocol.Challenge{
+			User:  c.other(u.Info.ID),
+			Sent:  c.From.ID == u.Info.ID,
+			Limit: c.Limit,
+		})
+	}
 
 	return u.send(ctx, resp)
 }

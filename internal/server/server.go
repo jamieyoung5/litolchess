@@ -48,7 +48,6 @@ func handleConn(log *zap.Logger) http.HandlerFunc {
 		user := newUser(c, startPublisher(ctx, c), log, id)
 		defer func() {
 			store.RemoveIf(user.Info.ID, func(u *User) bool { return u == user })
-			dropChallenges(user.Info.ID)
 			gone(user.Info.ID)
 			broadcastUsers()
 			close(user.done)
