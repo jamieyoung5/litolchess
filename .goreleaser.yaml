@@ -48,6 +48,43 @@ archives:
           - LICENSE
           - README.md
 
+nfpms:
+    - id: litolchess
+      ids: [litolchess]
+      package_name: litolchess
+      file_name_template: "{{ .ConventionalFileName }}"
+      formats: [deb]
+      maintainer: Jamie Young
+      description: Chess in the terminal, against someone next to you or on a server.
+      homepage: https://github.com/jamieyoung5/litolchess
+      license: MIT
+
+    - id: litolchess-server
+      ids: [litolchess-server]
+      package_name: litolchess-server
+      file_name_template: "{{ .ConventionalFileName }}"
+      formats: [deb]
+      maintainer: Jamie Young
+      description: Server for litolchess, run as a systemd service.
+      homepage: https://github.com/jamieyoung5/litolchess
+      license: MIT
+      dependencies:
+          - init-system-helpers
+      contents:
+          - src: packaging/litolchess-server.service
+            dst: /usr/lib/systemd/system/litolchess-server.service
+            file_info:
+                mode: 0644
+          - src: packaging/litolchess-server.default
+            dst: /etc/default/litolchess-server
+            type: config|noreplace
+            file_info:
+                mode: 0644
+      scripts:
+          postinstall: packaging/postinstall.sh
+          preremove: packaging/preremove.sh
+          postremove: packaging/postremove.sh
+
 checksum:
     name_template: checksums.txt
 
