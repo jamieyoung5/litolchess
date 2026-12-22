@@ -79,7 +79,7 @@ func TestLocalMenu(t *testing.T) {
 }
 
 func TestMenu(t *testing.T) {
-	s := menu(nil, nil)
+	s := menu(nil, func() *stgui.Screen { return onlineMenu("", nil, nil) })
 
 	assert.Equal(t, "Push", s.Cursor.Select(enter).String())
 	s.Cursor.MoveTo(1, 0)
@@ -89,7 +89,7 @@ func TestMenu(t *testing.T) {
 
 func TestOnlineMenuJoinsWithPlaceholders(t *testing.T) {
 	var addr, name string
-	s := onlineMenu(func(a, n string) (stgui.Action, error) {
+	s := onlineMenu("#aaaa", nil, func(a, n string) (stgui.Action, error) {
 		addr, name = a, n
 		return stgui.Close(), nil
 	})
@@ -103,7 +103,7 @@ func TestOnlineMenuJoinsWithPlaceholders(t *testing.T) {
 
 func TestOnlineMenuJoinsWithTyped(t *testing.T) {
 	var addr, name string
-	s := onlineMenu(func(a, n string) (stgui.Action, error) {
+	s := onlineMenu("#aaaa", nil, func(a, n string) (stgui.Action, error) {
 		addr, name = a, n
 		return stgui.Close(), nil
 	})
@@ -124,13 +124,60 @@ func TestOnlineMenuJoinsWithTyped(t *testing.T) {
 }
 
 func TestOnlineMenuShowsJoinError(t *testing.T) {
-	s := onlineMenu(func(string, string) (stgui.Action, error) {
+	s := onlineMenu("#aaaa", nil, func(string, string) (stgui.Action, error) {
 		return stgui.Stay(), errors.New("couldn't reach it")
 	})
 
 	s.Cursor.MoveTo(3, 0)
 	assert.Equal(t, "Stay", s.Cursor.Select(enter).String())
 	assert.Contains(t, s.Render(), "couldn't reach it")
+}
+
+func TestOnlineMenuShowsTag(t *testing.T) {
+	out := onlineMenu("#aaaa", nil, nil).Render()
+
+	assert.Contains(t, out, "#aaaa")
+	assert.NotContains(t, out, "servers")
+}
+
+func TestOnlineMenuPicksServer(t *testing.T) {
+	var addr string
+	s := onlineMenu("", []string{"chess.example:9000", "nonsense", "[::1]:8080"}, func(a, _ string) (stgui.Action, error) {
+		addr = a
+		return stgui.Close(), nil
+	})
+	assert.Contains(t, s.Render(), "servers")
+	assert.NotContains(t, s.Render(), "nonsense")
+
+	for i, want := range []string{"chess.example:9000", "[::1]:8080"} {
+		s.Cursor.MoveTo(4+i, 0)
+		assert.Equal(t, "Stay", s.Cursor.Select(enter).String())
+		assert.Equal(t, 2, s.Cursor.Row, "on to the name")
+
+		s.Cursor.MoveTo(3, 0)
+		s.Cursor.Select(enter)
+		assert.Equal(t, want, addr)
+	}
+}
+
+func TestChangedMenu(t *testing.T) {
+	lobby := stgui.NewScreen(nil)
+	var err error
+	s := changedMenu("a:1", func() (stgui.Action, error) {
+		return stgui.Push(lobby), err
+	})
+
+	assert.Contains(t, s.Render(), "a:1 isn't the same server as last time")
+	assert.Equal(t, "Close", s.Cursor.Select(enter).String(), "enter alone goes back")
+
+	s.Cursor.MoveTo(1, 0)
+	action := s.Cursor.Select(enter)
+	assert.Equal(t, "Replace", action.String())
+	assert.Same(t, lobby, action.Screen())
+
+	err = errors.New("couldn't reach a:1")
+	assert.Equal(t, "Stay", s.Cursor.Select(enter).String())
+	assert.Contains(t, s.Render(), "couldn't reach a:1")
 }
 
 func TestPromotionMenu(t *testing.T) {

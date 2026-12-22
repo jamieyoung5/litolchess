@@ -128,10 +128,11 @@ func TestJoin(t *testing.T) {
 	addr, fp := tlsServer(t)
 
 	updates := make(chan events.Event, 8)
-	action, err := join(addr, "ann", func(e events.Event) { updates <- e })
+	action, err := join(addr, "ann", "", func(e events.Event) { updates <- e })
 
 	require.NoError(t, err)
 	assert.Equal(t, "Push", action.String())
+	assert.Contains(t, screenOf(t, action).Render(), "you are ann "+ourTag()+" on "+addr)
 
 	select {
 	case e := <-updates:
@@ -144,6 +145,7 @@ func TestJoin(t *testing.T) {
 	b, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, addr+" "+fp+"\n", string(b), "pinned on first use")
+	assert.Equal(t, []string{addr}, servers())
 }
 
 func TestJoinKnownHost(t *testing.T) {
@@ -151,7 +153,7 @@ func TestJoinKnownHost(t *testing.T) {
 	addr, fp := tlsServer(t)
 	require.NoError(t, storeKnownHost(addr, fp))
 
-	_, err := join(addr, "ann", func(events.Event) {})
+	_, err := join(addr, "ann", "", func(events.Event) {})
 	require.NoError(t, err)
 
 	b, err := os.ReadFile(path)
@@ -159,19 +161,28 @@ func TestJoinKnownHost(t *testing.T) {
 	assert.Equal(t, addr+" "+fp+"\n", string(b), "pinned once")
 }
 
-func TestJoinRefusesChangedKey(t *testing.T) {
+func TestJoinAsksAboutChangedKey(t *testing.T) {
 	path := isolate(t)
-	addr, _ := tlsServer(t)
+	addr, fp := tlsServer(t)
 	require.NoError(t, storeKnownHost(addr, "0000"))
+	require.NoError(t, storeKnownHost("b:2", "bbbb"))
 
-	action, err := join(addr, "ann", nil)
+	action, err := join(addr, "ann", "", func(events.Event) {})
 
-	assert.EqualError(t, err, addr+"'s key has changed since you last joined")
-	assert.Equal(t, "Stay", action.String())
+	require.NoError(t, err)
+	ask := screenOf(t, action)
+	assert.Contains(t, ask.Render(), addr+" isn't the same server as last time")
 
 	b, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.Equal(t, addr+" 0000\n", string(b), "the old pin stands")
+	assert.Equal(t, addr+" 0000\nb:2 bbbb\n", string(b), "the old pin stands")
+
+	ask.Cursor.MoveTo(1, 0)
+	assert.Equal(t, "Replace", ask.Cursor.Select(enter).String())
+
+	b, err = os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "b:2 bbbb\n"+addr+" "+fp+"\n", string(b), "the new pin replaces it")
 }
 
 func TestJoinUnreachable(t *testing.T) {
@@ -180,7 +191,7 @@ func TestJoinUnreachable(t *testing.T) {
 	addr := strings.TrimPrefix(srv.URL, "http://")
 	srv.Close()
 
-	action, err := join(addr, "ann", nil)
+	action, err := join(addr, "ann", "", nil)
 
 	assert.EqualError(t, err, "couldn't reach "+addr)
 	assert.Equal(t, "Stay", action.String())
@@ -193,7 +204,7 @@ func TestJoinNotTLS(t *testing.T) {
 	defer srv.Close()
 	addr := strings.TrimPrefix(srv.URL, "http://")
 
-	_, err := join(addr, "ann", nil)
+	_, err := join(addr, "ann", "", nil)
 
 	assert.EqualError(t, err, "couldn't reach "+addr)
 	assert.NoFileExists(t, path)
@@ -203,7 +214,7 @@ func TestJoinRefused(t *testing.T) {
 	isolate(t)
 	addr, _ := tlsServer(t)
 
-	action, err := join(addr, "", nil)
+	action, err := join(addr, "", "", nil)
 
 	assert.EqualError(t, err, "refused: name must not be empty")
 	assert.Equal(t, "Stay", action.String())
@@ -215,9 +226,9 @@ func TestJoinBadKnownHosts(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	require.NoError(t, os.WriteFile(path, []byte("nonsense\n"), 0o600))
 
-	_, err := join(addr, "ann", nil)
+	_, err := join(addr, "ann", "", nil)
 
-	assert.ErrorContains(t, err, "malformed known hosts entry on line 1")
+	assert.EqualError(t, err, "couldn't load "+path)
 }
 
 func TestLoadKnownHosts(t *testing.T) {
@@ -226,8 +237,10 @@ func TestLoadKnownHosts(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("a:1 aaaa\n\nb:2 bbbb\r\nc:3 cccc"), 0o600))
 	knownHosts.Set("stale:1", "ffff")
 
-	require.NoError(t, loadKnownHosts())
+	hosts, err := loadKnownHosts()
+	require.NoError(t, err)
 
+	assert.Equal(t, []string{"a:1", "b:2", "c:3"}, hosts)
 	assert.Equal(t, 3, knownHosts.Len())
 	for host, want := range map[string]string{"a:1": "aaaa", "b:2": "bbbb", "c:3": "cccc"} {
 		got, ok := knownHosts.Get(host)
@@ -240,7 +253,8 @@ func TestLoadKnownHostsMissing(t *testing.T) {
 	isolate(t)
 	knownHosts.Set("stale:1", "ffff")
 
-	require.NoError(t, loadKnownHosts())
+	_, err := loadKnownHosts()
+	require.NoError(t, err)
 
 	assert.Zero(t, knownHosts.Len())
 }
@@ -250,7 +264,7 @@ func TestLoadKnownHostsMalformed(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	require.NoError(t, os.WriteFile(path, []byte("a:1 aaaa\n\nnospace\n"), 0o600))
 
-	err := loadKnownHosts()
+	_, err := loadKnownHosts()
 
 	assert.EqualError(t, err, "malformed known hosts entry on line 3 of "+path)
 }
@@ -259,7 +273,8 @@ func TestLoadKnownHostsUnreadable(t *testing.T) {
 	path := isolate(t)
 	require.NoError(t, os.MkdirAll(path, 0o700))
 
-	assert.ErrorContains(t, loadKnownHosts(), "failed to read known hosts")
+	_, err := loadKnownHosts()
+	assert.ErrorContains(t, err, "failed to read known hosts")
 }
 
 func TestStoreKnownHost(t *testing.T) {
@@ -284,7 +299,8 @@ func TestStoreKnownHost(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, "bbbb", fp)
 
-	require.NoError(t, loadKnownHosts())
+	_, err = loadKnownHosts()
+	require.NoError(t, err)
 	assert.Equal(t, 2, knownHosts.Len(), "what's stored loads back")
 }
 
@@ -292,7 +308,48 @@ func TestStoreKnownHostFails(t *testing.T) {
 	path := isolate(t)
 	require.NoError(t, os.MkdirAll(path, 0o700))
 
-	assert.ErrorContains(t, storeKnownHost("a:1", "aaaa"), "failed to open known hosts")
+	assert.ErrorContains(t, storeKnownHost("a:1", "aaaa"), "failed to read known hosts")
+}
+
+func TestOurTag(t *testing.T) {
+	isolate(t)
+	cert, err := identity()
+	require.NoError(t, err)
+
+	want := "#" + protocol.UserID(cert.Leaf).String()[:4]
+	assert.Equal(t, want, ourTag())
+	assert.Contains(t, joinMenu(nil).Render(), want)
+
+	path, err := identityPath()
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, []byte("nonsense"), 0o600))
+	assert.Empty(t, ourTag())
+}
+
+func TestJoinTwiceReplacesFirst(t *testing.T) {
+	isolate(t)
+	addr, _ := tlsServer(t)
+	updates := make(chan events.Event, 32)
+
+	action, err := join(addr, "ann", "", func(e events.Event) { updates <- e })
+	require.NoError(t, err)
+	first := screenOf(t, action)
+
+	_, err = join(addr, "ann", "", func(events.Event) {})
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool {
+		for len(updates) > 0 {
+			(<-updates).(update).apply()
+		}
+		return strings.Contains(first.Render(), "signed in elsewhere")
+	}, 2*time.Second, 5*time.Millisecond)
+	assert.Contains(t, first.Render(), "signed in elsewhere")
+
+	first.Cursor.MoveTo(0, 0)
+	action = first.Cursor.Select(enter)
+	assert.Equal(t, "Replace", action.String())
+	assert.Contains(t, screenOf(t, action).Render(), "online:")
 }
 
 func TestJoinServerAsRun(t *testing.T) {
@@ -313,7 +370,7 @@ func TestJoinServerAsRun(t *testing.T) {
 	go srv.ServeTLS(ln, "", "")
 	defer srv.Close()
 
-	_, err = join(ln.Addr().String(), "ann", func(events.Event) {})
+	_, err = join(ln.Addr().String(), "ann", "", func(events.Event) {})
 	require.NoError(t, err)
 
 	fp, ok := knownHosts.Get(ln.Addr().String())
@@ -454,9 +511,9 @@ func TestJoinBadIdentity(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(id), 0o700))
 	require.NoError(t, os.WriteFile(id, []byte("nonsense"), 0o600))
 
-	action, err := join(addr, "ann", nil)
+	action, err := join(addr, "ann", "", nil)
 
-	assert.EqualError(t, err, "malformed identity in "+id)
+	assert.EqualError(t, err, "couldn't load "+id)
 	assert.Equal(t, "Stay", action.String())
 	assert.NoFileExists(t, path, "never dialled")
 }
@@ -479,7 +536,7 @@ func TestJoinPresentsIdentity(t *testing.T) {
 	srv.StartTLS()
 	defer srv.Close()
 
-	_, err = join(strings.TrimPrefix(srv.URL, "https://"), "ann", func(events.Event) {})
+	_, err = join(strings.TrimPrefix(srv.URL, "https://"), "ann", "", func(events.Event) {})
 	require.NoError(t, err)
 
 	assert.Equal(t, fingerprintOf(t, want), <-seen)

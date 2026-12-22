@@ -54,7 +54,7 @@ func newHarness(t *testing.T, online ...protocol.UserInfo) *harness {
 		Maybe()
 
 	me := protocol.UserInfo{ID: uuid.New(), Name: "me"}
-	h.lobby = newLobby(h.conn, me.ID, me.Name, func(e events.Event) { h.updates <- e })
+	h.lobby = newLobby(h.conn, me.ID, me.Name, "a:1", func(e events.Event) { h.updates <- e })
 	h.setOnline(append([]protocol.UserInfo{me}, online...))
 
 	return h
@@ -119,7 +119,7 @@ func TestLobbyEmpty(t *testing.T) {
 
 	out := h.screen.Render()
 
-	assert.Contains(t, out, "connected as me")
+	assert.Contains(t, out, "you are me "+tag(h.id)+" on a:1")
 	assert.Contains(t, out, "nobody else is here")
 	assert.Contains(t, out, "leave")
 }
@@ -131,8 +131,8 @@ func TestLobbyListsOthers(t *testing.T) {
 
 	assert.Contains(t, out, "ann")
 	assert.Contains(t, out, "bob")
-	assert.NotContains(t, out, "me ")
-	assert.NotContains(t, out, "#")
+	assert.NotContains(t, out, "me  ")
+	assert.NotContains(t, out, "ann #")
 	assert.Len(t, h.online, 2)
 }
 
@@ -531,7 +531,7 @@ func TestName(t *testing.T) {
 func TestRequestFails(t *testing.T) {
 	conn := mocks.NewMockConn(t)
 	conn.EXPECT().Write(mock.Anything, mock.Anything, mock.Anything).Return(errors.New("closed"))
-	l := newLobby(conn, uuid.New(), "me", func(events.Event) {})
+	l := newLobby(conn, uuid.New(), "me", "a:1", func(events.Event) {})
 
 	l.challenge(ann.ID, 0)
 
@@ -640,9 +640,56 @@ func TestListen(t *testing.T) {
 	assert.Equal(t, "not your turn", h.status.Text)
 
 	h.update(t)
-	assert.Equal(t, "disconnected", h.status.Text)
+	assert.Equal(t, "connection lost", h.status.Text)
 
 	assert.Empty(t, h.updates)
+}
+
+func TestDisconnected(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status string
+	}{
+		{"dropped", errors.New("EOF"), "connection lost, reconnect or forfeit"},
+		{"closed", websocket.CloseError{Code: protocol.StatusInvalidMessage, Reason: "malformed message"},
+			"connection lost, reconnect or forfeit"},
+		{"replaced", websocket.CloseError{Code: protocol.StatusNewUserConnection, Reason: "signed in from somewhere else"},
+			"signed in elsewhere"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, ann)
+			board := h.playing(t, ann, chess.White, 0)
+
+			h.disconnected(tc.err)
+
+			assert.Contains(t, h.status.Text, tc.status)
+			assert.Contains(t, board.Screen().Render(), tc.status, "shown on the game too")
+			assert.Contains(t, h.screen.Render(), "disconnected")
+			assert.NotContains(t, h.screen.Render(), "ann")
+			assert.Equal(t, "reconnect", h.button(t, 0, 0).Label)
+			assert.Equal(t, "leave", h.button(t, 1, 0).Label)
+
+			board.online.resign()
+			assert.Contains(t, h.status.Text, tc.status, "the reason stays up")
+			assert.Empty(t, h.writes)
+		})
+	}
+}
+
+func TestReconnect(t *testing.T) {
+	h := newHarness(t)
+	h.disconnected(errors.New("EOF"))
+
+	h.reconnect = func() (stgui.Action, error) { return stgui.Stay(), errors.New("couldn't reach a:1") }
+	assert.Equal(t, "Stay", h.button(t, 0, 0).OnActivate().String())
+	assert.Equal(t, "couldn't reach a:1", h.status.Text)
+
+	next := stgui.NewScreen(nil)
+	h.reconnect = func() (stgui.Action, error) { return stgui.Push(next), nil }
+	action := h.button(t, 0, 0).OnActivate()
+	assert.Equal(t, "Replace", action.String())
+	assert.Same(t, next, action.Screen())
 }
 
 func TestTickRunsClocks(t *testing.T) {

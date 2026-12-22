@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 	"uuid"
 
@@ -52,24 +53,57 @@ func quietly(apply func()) update {
 	}}
 }
 
-// join connects to the server at addr and registers as name. Server messages
-// come back through send.
-func join(addr, name string, send func(events.Event)) (stgui.Action, error) {
+// joinMenu is the online menu for our identity and the servers we know.
+func joinMenu(send func(events.Event)) *stgui.Screen {
+	return onlineMenu(ourTag(), servers(), func(addr, name string) (stgui.Action, error) {
+		return join(addr, name, "", send)
+	})
+}
+
+// ourTag is our own tag. If we can't be loaded it's empty, and joining says
+// why.
+func ourTag() string {
 	cert, err := identity()
 	if err != nil {
-		return stgui.Stay(), err
+		return ""
 	}
 
-	if err := loadKnownHosts(); err != nil {
-		return stgui.Stay(), err
+	return tag(protocol.UserID(cert.Leaf))
+}
+
+// tag is the short form of id that others see.
+func tag(id uuid.UUID) string {
+	return "#" + id.String()[:4]
+}
+
+// servers are the addresses of the servers we've pinned. If they can't be
+// read, joining says why.
+func servers() []string {
+	addrs, _ := loadKnownHosts()
+	return addrs
+}
+
+// join connects to the server at addr and registers as name. If the server's
+// key has changed, and isn't trusted, it asks about it first. Server messages
+// come back through send.
+func join(addr, name, trusted string, send func(events.Event)) (stgui.Action, error) {
+	cert, err := identity()
+	if err != nil {
+		return stgui.Stay(), unreadable(identityPath)
+	}
+
+	if _, err := loadKnownHosts(); err != nil {
+		return stgui.Stay(), unreadable(knownHostsPath)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), joinTimeout)
 	defer cancel()
 
-	c, err := dial(ctx, addr, cert)
-	if errors.Is(err, errHostChanged) {
-		return stgui.Stay(), fmt.Errorf("%s's key has changed since you last joined", addr)
+	c, err := dial(ctx, addr, trusted, cert)
+	if changed, ok := errors.AsType[*hostChanged](err); ok {
+		return stgui.Push(changedMenu(addr, func() (stgui.Action, error) {
+			return join(addr, name, changed.key, send)
+		})), nil
 	}
 	if err != nil {
 		return stgui.Stay(), fmt.Errorf("couldn't reach %s", addr)
@@ -81,20 +115,38 @@ func join(addr, name string, send func(events.Event)) (stgui.Action, error) {
 		return stgui.Stay(), err
 	}
 
-	l := newLobby(c, id, name, send)
+	l := newLobby(c, id, name, addr, send)
+	l.reconnect = func() (stgui.Action, error) { return join(addr, name, "", send) }
 	l.resume(welcome)
 	go l.listen()
 
 	return stgui.Push(l.screen), nil
 }
 
-// errHostChanged is a server showing a different key from the one pinned for it.
-var errHostChanged = errors.New("host key changed")
+// unreadable says which of our files couldn't be used.
+func unreadable(path func() (string, error)) error {
+	file, err := path()
+	if err != nil {
+		return err
+	}
+
+	return fmt.Errorf("couldn't load %s", file)
+}
+
+// hostChanged is a server showing a different key from the one pinned for it.
+type hostChanged struct {
+	key string
+}
+
+func (*hostChanged) Error() string {
+	return "host key changed"
+}
 
 // dial connects to addr over TLS, presenting cert if the server asks. The
-// server's key is trusted the first time and pinned, and must match the pin
-// after that.
-func dial(ctx context.Context, addr string, cert tls.Certificate) (*websocket.Conn, error) {
+// server's key is pinned the first time, and after that must match the pin or
+// trusted, which becomes the pin.
+func dial(ctx context.Context, addr, trusted string, cert tls.Certificate) (*websocket.Conn, error) {
+	pinned, _ := knownHosts.Get(addr)
 	var seen string
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -108,8 +160,8 @@ func dial(ctx context.Context, addr string, cert tls.Certificate) (*websocket.Co
 			}
 
 			seen = protocol.Fingerprint(cs.PeerCertificates[0])
-			if pinned, ok := knownHosts.Get(addr); ok && pinned != seen {
-				return errHostChanged
+			if pinned != "" && seen != pinned && seen != trusted {
+				return &hostChanged{key: seen}
 			}
 
 			return nil
@@ -124,7 +176,7 @@ func dial(ctx context.Context, addr string, cert tls.Certificate) (*websocket.Co
 	}
 
 	// Pinned only once the handshake has proven the server holds the key.
-	if _, ok := knownHosts.Get(addr); !ok {
+	if seen != pinned {
 		if err := storeKnownHost(addr, seen); err != nil {
 			c.CloseNow()
 			return nil, err
@@ -193,22 +245,25 @@ func knownHostsPath() (string, error) {
 	return filepath.Join(configPath, "known_hosts"), nil
 }
 
-func loadKnownHosts() error {
+// loadKnownHosts reads the pinned hosts, and returns their addresses in the
+// order they're kept.
+func loadKnownHosts() ([]string, error) {
 	path, err := knownHostsPath()
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	knownHosts.RemoveAll() // re-initialise cache just in case
 
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("failed to read known hosts: %v", err)
+		return nil, fmt.Errorf("failed to read known hosts: %v", err)
 	}
 
+	var hosts []string
 	n := 0
 	for line := range bytes.Lines(b) {
 		n++
@@ -219,17 +274,21 @@ func loadKnownHosts() error {
 
 		host, fp, ok := bytes.Cut(line, []byte(" "))
 		if !ok {
-			return fmt.Errorf("malformed known hosts entry on line %d of %s", n, path)
+			return nil, fmt.Errorf("malformed known hosts entry on line %d of %s", n, path)
 		}
 
 		// TODO: it would be worth validating the host and fingerprint
+		if !slices.Contains(hosts, string(host)) {
+			hosts = append(hosts, string(host))
+		}
 		knownHosts.Set(string(host), string(fp))
 	}
 
-	return nil
+	return hosts, nil
 }
 
-// storeKnownHost pins host to fp, adding it to the known hosts file.
+// storeKnownHost pins host to fp in the known hosts file, replacing any pin
+// it had.
 func storeKnownHost(host, fp string) error {
 	path, err := knownHostsPath()
 	if err != nil {
@@ -240,17 +299,27 @@ func storeKnownHost(host, fp string) error {
 		return fmt.Errorf("failed to create config directory: %v", err)
 	}
 
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return fmt.Errorf("failed to open known hosts: %v", err)
+	old, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("failed to read known hosts: %v", err)
 	}
 
-	if _, err := fmt.Fprintf(f, "%s %s\n", host, fp); err != nil {
-		f.Close()
+	var b bytes.Buffer
+	for line := range bytes.Lines(old) {
+		line = bytes.TrimRight(line, "\r\n")
+		if len(line) > 0 && !bytes.HasPrefix(line, []byte(host+" ")) {
+			b.Write(line)
+			b.WriteByte('\n')
+		}
+	}
+	fmt.Fprintf(&b, "%s %s\n", host, fp)
+
+	// Written alongside and renamed, so a failure can't lose the other pins.
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b.Bytes(), 0o600); err != nil {
 		return fmt.Errorf("failed to write known hosts: %v", err)
 	}
-
-	if err := f.Close(); err != nil {
+	if err := os.Rename(tmp, path); err != nil {
 		return fmt.Errorf("failed to write known hosts: %v", err)
 	}
 
@@ -292,7 +361,12 @@ func identity() (tls.Certificate, error) {
 		return tls.Certificate{}, fmt.Errorf("failed to create certificate: %v", err)
 	}
 
-	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		return tls.Certificate{}, fmt.Errorf("failed to create certificate: %v", err)
+	}
+
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}, nil
 }
 
 // loadKey reads the client's private key, generating and storing one if
