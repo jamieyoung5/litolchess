@@ -75,8 +75,8 @@ func Play() {
 	screen := menu(func(limit time.Duration) stgui.Action {
 		current = New(limit)
 		return stgui.Push(current.board.Screen())
-	}, func(addr, name string) (stgui.Action, error) {
-		return join(addr, name, app.Send)
+	}, func() *stgui.Screen {
+		return joinMenu(app.Send)
 	})
 
 	app = stgui.NewApp(screen).QuitOn(stgui.KeyCtrlC).WithMouse().OnEvent(func(event events.Event) stgui.Action {

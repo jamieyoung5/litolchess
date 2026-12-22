@@ -21,13 +21,13 @@ var timeControls = []time.Duration{
 
 // menu is the opening screen. The user can choose between local play,
 // or to join a server.
-func menu(start func(limit time.Duration) stgui.Action, join func(addr, name string) (stgui.Action, error)) *stgui.Screen {
+func menu(start func(limit time.Duration) stgui.Action, online func() *stgui.Screen) *stgui.Screen {
 	rows := [][]any{
 		{widgets.NewActionButton("local play", func() stgui.Action {
 			return stgui.Push(localMenu(start))
 		})},
 		{widgets.NewActionButton("join a server", func() stgui.Action {
-			return stgui.Push(onlineMenu(join))
+			return stgui.Push(online())
 		})},
 	}
 
@@ -45,9 +45,10 @@ func menu(start func(limit time.Duration) stgui.Action, join func(addr, name str
 }
 
 // onlineMenu asks for a server and a name. An empty field uses its placeholder.
-// A join error is shown under the form.
-func onlineMenu(join func(addr, name string) (stgui.Action, error)) *stgui.Screen {
-	host := widgets.NewInput("127.0.0.1", 32)
+// Picking one of servers fills in its address. tag is shown next to the name,
+// and a join error under the form.
+func onlineMenu(tag string, servers []string, join func(addr, name string) (stgui.Action, error)) *stgui.Screen {
+	host := widgets.NewInput("127.0.0.1", 24)
 	port := widgets.NewInput("8080", 5)
 	name := widgets.NewInput("sam", 24)
 	status := widgets.NewLabel("")
@@ -65,18 +66,66 @@ func onlineMenu(join func(addr, name string) (stgui.Action, error)) *stgui.Scree
 
 	// The labels sit outside the grid so the cursor only lands on fields.
 	labels := widgets.NewLabel("address\nport\nname")
-	// Typing q in a field types it, so q only quits from the button.
-	fields := widgets.NewContainer(stgui.NewGrid([][]any{
-		{host}, {port}, {name}, {connect},
-	}, &stgui.GridStyle{
+	rows := [][]any{{host}, {port}, {name}, {connect}}
+
+	var cursor *stgui.Cursor
+	for _, addr := range servers {
+		h, p, err := net.SplitHostPort(addr)
+		if err != nil {
+			continue
+		}
+
+		rows = append(rows, []any{widgets.NewActionButton(addr, func() stgui.Action {
+			host.Value, port.Value = h, p
+			cursor.MoveTo(2, 0)
+			return stgui.Stay()
+		})})
+	}
+	if len(rows) > 4 {
+		labels.Text += "\n\nservers"
+	}
+
+	// Typing q in a field types it, so q only quits from a button.
+	fields := widgets.NewContainer(stgui.NewGrid(rows, &stgui.GridStyle{
 		SelectedStyle: stgui.StyleReverse,
 	})).OnKey(quit)
+	cursor = fields.Focus(0, 0)
 
-	return stgui.NewScreen(fields.Focus(0, 0),
+	return stgui.NewScreen(cursor,
 		stgui.Row(widgets.NewLabel("litolchess")),
-		stgui.Row(labels, fields),
+		stgui.Row(labels, fields, widgets.NewLabel("\n\n"+tag)),
 		stgui.Row(status),
 		stgui.Row(widgets.NewLabel("enter: connect   ctrl-c: quit")),
+	)
+}
+
+// changedMenu warns that the server at addr isn't the one we joined before.
+// join joins it anyway.
+func changedMenu(addr string, join func() (stgui.Action, error)) *stgui.Screen {
+	status := widgets.NewLabel("")
+	rows := [][]any{
+		{widgets.NewQuitButton("go back")},
+		{widgets.NewActionButton("join anyway", func() stgui.Action {
+			action, err := join()
+			if err != nil {
+				status.Text = err.Error()
+				return stgui.Stay()
+			}
+
+			return stgui.Replace(action.Screen())
+		})},
+	}
+
+	options := widgets.NewContainer(stgui.NewGrid(rows, &stgui.GridStyle{
+		SelectedStyle: stgui.StyleReverse,
+	})).OnKey(back)
+
+	return stgui.NewScreen(options.Focus(0, 0),
+		stgui.Row(widgets.NewLabel(addr+" isn't the same server as last time")),
+		stgui.Row(widgets.NewLabel("either it was reset or it's an impostor")),
+		stgui.Row(options),
+		stgui.Row(status),
+		stgui.Row(widgets.NewLabel("enter: choose   b: back   q: quit")),
 	)
 }
 

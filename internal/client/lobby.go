@@ -4,12 +4,14 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 	"uuid"
 
+	"github.com/coder/websocket"
 	"github.com/jamieyoung5/stgui"
 	"github.com/jamieyoung5/stgui/events"
 	"github.com/jamieyoung5/stgui/widgets"
@@ -29,6 +31,11 @@ type lobby struct {
 	conn protocol.Conn
 	id   uuid.UUID
 
+	// lost is set once the connection has gone.
+	lost bool
+	// reconnect joins the same server again.
+	reconnect func() (stgui.Action, error)
+
 	// online is everyone but us.
 	online []protocol.UserInfo
 	// sent and received are the challenges waiting on them and on us, with
@@ -45,6 +52,7 @@ type lobby struct {
 	lastID int
 
 	screen  *stgui.Screen
+	heading *widgets.Label
 	players *stgui.Grid
 	// status is shown on the lobby and on every game.
 	status *widgets.Label
@@ -54,7 +62,7 @@ type lobby struct {
 	send func(events.Event)
 }
 
-func newLobby(c protocol.Conn, id uuid.UUID, name string, send func(events.Event)) *lobby {
+func newLobby(c protocol.Conn, id uuid.UUID, name, addr string, send func(events.Event)) *lobby {
 	l := &lobby{
 		conn:     c,
 		id:       id,
@@ -63,6 +71,7 @@ func newLobby(c protocol.Conn, id uuid.UUID, name string, send func(events.Event
 		received: make(map[uuid.UUID]time.Duration),
 		games:    make(map[uuid.UUID]*Board),
 		names:    make(map[uuid.UUID]string),
+		heading:  widgets.NewLabel("online:"),
 		players:  stgui.NewGrid(nil, &stgui.GridStyle{VerticalDivider: " ", SelectedStyle: stgui.StyleReverse}),
 		status:   widgets.NewLabel(""),
 	}
@@ -70,8 +79,8 @@ func newLobby(c protocol.Conn, id uuid.UUID, name string, send func(events.Event
 	options := widgets.NewContainer(l.players).OnKey(quit)
 	l.screen = stgui.NewScreen(options.Focus(0, 0),
 		stgui.Row(widgets.NewLabel("litolchess")),
-		stgui.Row(widgets.NewLabel("connected as "+name)),
-		stgui.Row(widgets.NewLabel("online:")),
+		stgui.Row(widgets.NewLabel("you are "+name+" "+tag(id)+" on "+addr)),
+		stgui.Row(l.heading),
 		stgui.Row(options),
 		stgui.Row(l.status),
 		stgui.Row(widgets.NewLabel("enter: choose   q: quit")),
@@ -84,6 +93,31 @@ func newLobby(c protocol.Conn, id uuid.UUID, name string, send func(events.Event
 // refresh rebuilds the player list and the game headers, keeping the cursor
 // on the grid.
 func (l *lobby) refresh() {
+	rows := l.playerRows()
+	if l.lost {
+		rows = [][]any{{l.reconnectButton()}}
+	}
+	rows = append(rows, []any{widgets.NewActionButton("leave", func() stgui.Action {
+		leave(l.conn)
+		return stgui.Close()
+	})})
+
+	l.players.Refresh(rows)
+
+	cols, _ := l.players.Size()
+	cursor := l.screen.Cursor
+	cursor.MoveTo(max(0, min(cursor.Row, len(rows)-1)), max(0, min(cursor.Col, cols-1)))
+
+	for i, id := range l.order {
+		board := l.games[id]
+		board.online.header.Text = fmt.Sprintf("vs %s, %s   game %d of %d",
+			l.name(id), timeControlName(board.clock.limit), i+1, len(l.order))
+	}
+}
+
+// playerRows are the players online, and those away who we have a game or
+// challenge with.
+func (l *lobby) playerRows() [][]any {
 	taken := make(map[string]int)
 	for _, u := range l.online {
 		taken[u.Name]++
@@ -104,22 +138,39 @@ func (l *lobby) refresh() {
 	if len(rows) == 0 {
 		rows = append(rows, []any{widgets.NewLabel("nobody else is here")})
 	}
-	rows = append(rows, []any{widgets.NewActionButton("leave", func() stgui.Action {
-		leave(l.conn)
-		return stgui.Close()
-	})})
 
-	l.players.Refresh(rows)
+	return rows
+}
 
-	cols, _ := l.players.Size()
-	cursor := l.screen.Cursor
-	cursor.MoveTo(max(0, min(cursor.Row, len(rows)-1)), max(0, min(cursor.Col, cols-1)))
+// reconnectButton joins the server again in place of this lobby.
+func (l *lobby) reconnectButton() *widgets.Button {
+	return widgets.NewActionButton("reconnect", func() stgui.Action {
+		action, err := l.reconnect()
+		if err != nil {
+			l.status.Text = err.Error()
+			return stgui.Stay()
+		}
 
-	for i, id := range l.order {
-		board := l.games[id]
-		board.online.header.Text = fmt.Sprintf("vs %s, %s   game %d of %d",
-			l.name(id), timeControlName(board.clock.limit), i+1, len(l.order))
+		return stgui.Replace(action.Screen())
+	})
+}
+
+// disconnected says why the connection went, and leaves only reconnecting.
+func (l *lobby) disconnected(err error) {
+	closed, _ := errors.AsType[websocket.CloseError](err)
+
+	why := "connection lost"
+	if closed.Code == protocol.StatusNewUserConnection {
+		why = "signed in elsewhere"
+	} else if len(l.games) > 0 {
+		why += ", reconnect or forfeit"
 	}
+
+	l.say(why)
+	l.lost = true
+	l.said++ // so it stays up
+	l.heading.Text = "disconnected"
+	l.refresh()
 }
 
 // actions are what can be done about a player, given what's between us.
@@ -181,6 +232,10 @@ func (l *lobby) settle(with uuid.UUID, accepted bool) {
 
 // request sends v to the server under a new id.
 func (l *lobby) request(t protocol.MessageType, v any) {
+	if l.lost {
+		return
+	}
+
 	l.say("")
 	l.lastID++
 
@@ -199,8 +254,13 @@ func (l *lobby) request(t protocol.MessageType, v any) {
 	}
 }
 
-// say shows text in the status for a while.
+// say shows text in the status for a while. Once disconnected, the reason
+// stays up instead.
 func (l *lobby) say(text string) {
+	if l.lost {
+		return
+	}
+
 	l.said++
 	l.status.Text = text
 
@@ -289,10 +349,7 @@ func (l *lobby) listen() {
 	for {
 		var msg protocol.Envelope
 		if err := protocol.Read(context.Background(), l.conn, &msg); err != nil {
-			send(quietly(func() {
-				l.said++
-				l.status.Text = "disconnected"
-			}))
+			send(quietly(func() { l.disconnected(err) }))
 			return
 		}
 
