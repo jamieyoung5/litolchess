@@ -1,0 +1,3 @@
+# Options for litolchess-server. Restart it after changing them:
+#   sudo systemctl restart litolchess-server
+ARGS="-addr :8080 -data /var/lib/litolchess-server -cert /var/lib/litolchess-server/cert.pem -key /var/lib/litolchess-server/key.pem"

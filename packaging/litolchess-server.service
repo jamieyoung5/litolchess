@@ -1,0 +1,15 @@
+[Unit]
+Description=litolchess server
+Documentation=https://github.com/jamieyoung5/litolchess
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/default/litolchess-server
+ExecStart=/usr/bin/litolchess-server $ARGS
+DynamicUser=yes
+StateDirectory=litolchess-server
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
